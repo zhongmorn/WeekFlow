@@ -6,7 +6,8 @@ from typing import Any
 
 from WeekFlow.models.report import WeeklyReport
 from WeekFlow.services.ai_client import chat
-from WeekFlow.services.ai_config import AIConfig, AIConfigError, DEFAULT_SYSTEM_PROMPT, load_ai_config
+from WeekFlow.services.ai_config import AIConfig, AIConfigError, load_ai_config
+from WeekFlow.services.polish_style import load_style
 
 
 _INVALID_REPLY = "AI 返回的内容不完整或格式有误。原文已保留，请重试。"
@@ -170,7 +171,7 @@ class AIService:
         content = self._chat(
             load_ai_config(),
             [
-                {"role": "system", "content": DEFAULT_SYSTEM_PROMPT},
+                {"role": "system", "content": load_style().prompt()},
                 {"role": "user", "content": prompt},
             ],
         )

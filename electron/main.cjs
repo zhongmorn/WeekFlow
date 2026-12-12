@@ -7,6 +7,7 @@ let mainWindow = null;
 let previewWindow = null;
 let bridge = null;
 let bridgeLines = null;
+let activeStem = '';
 const pendingBridgeCalls = [];
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -76,7 +77,9 @@ function startBridge() {
     const pending = pendingBridgeCalls.shift();
     if (!pending) return;
     try {
-      pending.resolve(JSON.parse(line));
+      const result = JSON.parse(line);
+      if (result.ok && result.state?.current_stem) activeStem = result.state.current_stem;
+      pending.resolve(result);
     } catch (error) {
       pending.reject(error);
     }
@@ -125,8 +128,43 @@ function createWindow() {
     },
   });
 
+  const window = mainWindow;
+  let editorReady = false;
+  let flushing = false;
+  let canClose = false;
+  function ready(event) {
+    if (event.sender === window.webContents) editorReady = true;
+  }
+  async function flushed(event, ok) {
+    if (event.sender !== window.webContents || !flushing) return;
+    if (!ok) {
+      const choice = await dialog.showMessageBox(window, {
+        type: 'warning', message: '最新修改还没有存入草稿。',
+        detail: '请检查磁盘空间和文件夹权限。现在退出可能丢失最后的修改。',
+        buttons: ['返回编辑', '仍然退出'], defaultId: 0, cancelId: 0,
+      });
+      if (choice.response !== 1) {
+        flushing = false;
+        return;
+      }
+    }
+    canClose = true;
+    window.close();
+  }
+  ipcMain.on('editor:ready', ready);
+  ipcMain.on('editor:flushed', flushed);
+  window.on('close', (event) => {
+    if (canClose || !editorReady || window.webContents.isCrashed()) return;
+    event.preventDefault();
+    if (!flushing) {
+      flushing = true;
+      window.webContents.send('editor:flush');
+    }
+  });
   mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   mainWindow.on('closed', () => {
+    ipcMain.removeListener('editor:ready', ready);
+    ipcMain.removeListener('editor:flushed', flushed);
     mainWindow = null;
   });
 }
@@ -171,7 +209,29 @@ function openPreviewWindow(html) {
 if (gotSingleInstanceLock) {
   app.whenReady().then(() => {
     Menu.setApplicationMenu(null);
-    ipcMain.handle('bridge:command', (_event, message) => callBridge(message));
+    ipcMain.handle('bridge:command', (event, message) => {
+      if (event.sender !== mainWindow?.webContents || message?.type === 'exportReport') {
+        throw new Error('请使用导出菜单选择文件。');
+      }
+      return callBridge(message);
+    });
+    ipcMain.handle('dialog:exportReport', async (event, format) => {
+      if (event.sender !== mainWindow?.webContents || !['docx', 'pdf'].includes(format)) {
+        return { ok: false, error: { message: '不支持的导出格式。' } };
+      }
+      const label = format === 'pdf' ? 'PDF' : 'Word';
+      const result = await dialog.showSaveDialog(mainWindow, {
+        title: `导出为 ${label}`,
+        defaultPath: path.join(app.getPath('documents'), `${activeStem || '周报'}.${format}`),
+        filters: [{ name: label, extensions: [format] }],
+      });
+      if (result.canceled || !result.filePath) return { ok: true, path: null };
+      if (path.extname(result.filePath).toLowerCase() !== `.${format}`) {
+        return { ok: false, error: { message: `请使用 .${format} 扩展名。` } };
+      }
+      const output = await callBridge({ type: 'exportReport', payload: { path: result.filePath } });
+      return output.ok ? { ok: true, path: output.state.path } : output;
+    });
     ipcMain.handle('dialog:openReport', async () => {
       const result = await dialog.showOpenDialog(mainWindow, {
         title: '打开周报 JSON',

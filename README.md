@@ -2,13 +2,13 @@
 
 # WeekFlow
 
-WeekFlow 是一个本地桌面周报工具。打开软件，选择 `data` 里的文件，按页面填写，最后得到一份 Markdown 周报。
+WeekFlow 是一个本地桌面周报工具。打开软件，选择 `data` 里的文件，按页面填写，可以导出 Markdown、Word 或 PDF。
 
 ## 下载安装
 
-下载：[`WeekFlow-V26.12.12-2.zip`](https://github.com/zhongmorn/WeekFlow/releases/download/latest/WeekFlow-V26.12.12-2.zip)
+下载 Windows 版 [`WeekFlow-V26.12.13.zip`](https://github.com/zhongmorn/WeekFlow/releases/download/latest/WeekFlow-V26.12.13.zip)
 
-解压后运行文件夹里的 `WeekFlow-V26.12.12-2.exe`。不要把 exe 单独拖出来运行，它需要同目录的 `resources`、`locales`、dll 和 `data`。
+解压后运行文件夹里的 `WeekFlow-V26.12.13.exe`。不要把 exe 单独拖出来运行，它需要同目录的 `resources`、`locales`、dll 和 `data`。
 
 ## 1. 打开或新建周报
 
@@ -18,7 +18,9 @@ WeekFlow 是一个本地桌面周报工具。打开软件，选择 `data` 里的
   <img src="https://raw.githubusercontent.com/zhongmorn/WeekFlow/main/docs/screenshots/01-home.png" alt="首页：选择 data 文件或新建周报" width="900">
 </p>
 
-新建后会自动生成同名文件夹：
+系统会填好本周日期和周次。点 **继承上周**，就能带入项目名称和未完成的待办，并把项目的“下一步”转为本周待办。可以另外勾选图片和感受。找不到上周的文件时，按钮会显示“继承最近一篇”。也可以从列表里指定某一周。有草稿时会优先用草稿内容。
+
+新建后，每份周报都有自己的文件夹。
 
 ```text
 data/
@@ -26,6 +28,7 @@ data/
     demo-community.json
     demo-community.md
     figs/
+    .history/
 ```
 
 `json` 是可继续编辑的数据，`md` 是导出的周报，`figs` 放项目图片。
@@ -52,9 +55,21 @@ data/
 
 基础地址默认使用 `/chat/completions`，只填域名时使用 `/v1/chat/completions`。也可以粘贴以 `/chat/completions` 或 `/responses` 结尾的完整地址。远程接口要使用 HTTPS。本机设置保存在 Windows 凭据管理器中。换地址后需要重新输入密钥。
 
-**先写原文，再点润色。** AI 只收到所选范围内已有的文字和必要的行号。总结只润色你写的总结，空白处不会自动补写。结果图片和图片路径不会作为附件发送。请核对结果后再保存。
+**先写原文，再点润色。** AI 会收到润色指令、所选范围内已有的文字和必要的行号。总结只润色你写的总结，空白处不会自动补写。结果图片和图片路径不会作为附件发送。请核对结果后再保存。
 
-**从旧版升级**时，请解压到新文件夹，复制原来的 `data` 目录，再重新设置 AI。新版忽略周报中的旧密钥，重新保存和导出备份时会去掉旧 AI 配置。旧文件和以前的备份可能仍含密钥，请勿直接分享。若曾分享含密钥的文件，请在原服务处更换密钥。
+在 **设置 AI → 润色偏好** 里选风格和润色程度，还可以填写最多 2000 字的提示词，例如“保留第一人称，不改动数字和单位”。偏好保存在本机，所有周报共用。润色时提示词会发给你设置的接口，请勿填入密钥或隐私信息。
+
+<p>
+  <img src="https://raw.githubusercontent.com/zhongmorn/WeekFlow/main/docs/screenshots/04-ai-preferences.png" alt="全局润色偏好" width="510">
+</p>
+
+对照原文和建议，取消勾选想保留原文的部分，再点 **采用所选修改**。不满意可以重新润色或取消。采用后先写入草稿。
+
+<p>
+  <img src="https://raw.githubusercontent.com/zhongmorn/WeekFlow/main/docs/screenshots/06-polish.png" alt="按板块或项目选择润色建议" width="900">
+</p>
+
+**从旧版升级**时，请解压到新文件夹，把原来的整个 `data` 目录复制过去。如果界面提示未设置 AI，再填写接口。新版忽略周报中的旧密钥，重新保存和导出备份时会去掉旧 AI 配置。旧文件和以前的备份可能仍含密钥，请勿直接分享。若曾分享含密钥的文件，请在原服务处更换密钥。
 
 ## 3. 写本周成果和感受
 
@@ -67,6 +82,8 @@ data/
 ## 4. 管理项目进展
 
 先在左侧选择项目，再切换“查看项目 / 填写进展 / 记录结果 / 时间流水”。结果图片会保存到该周报文件夹的 `figs` 里。
+
+在 **记录结果** 页按 **Ctrl+V** 就能粘贴截图。点击缩略图可以放大查看。
 
 “AI 润色当前项目”会处理所选项目的本周推进、下一步、结果说明和时间流水中的内容与结果。其他项目保持原样。
 
@@ -82,11 +99,19 @@ data/
   <img src="https://raw.githubusercontent.com/zhongmorn/WeekFlow/main/docs/screenshots/05-preview.png" alt="Markdown 与渲染预览" width="900">
 </p>
 
-## 6. 保存和备份
+点顶部 **导出**，选 Word（.docx）或 PDF。两种格式都会带上当前草稿、项目图片和时间流水，离线也能导出，无需安装 Office。
+
+## 6. 草稿、历史和备份
 
 - 点顶部“保存”会同时更新 `json` 和 `md`。
-- 首页的“导出备份”会打包当前 `data` 数据。
-- 软件只允许打开一个主窗口；重复打开 exe 会回到已打开的窗口。
+- 停止输入后会自动保存本机草稿。再次打开这份周报，可以接着写。
+- 点 **历史版本** 对比当前内容和旧版，选好后点 **恢复为草稿**。每份周报最多保留 30 个历史版本，包括采用 AI 建议前和恢复前的内容。
+- 首页的“导出备份”包含整个 `data` 目录，里面有草稿、历史版本和旧图片。请妥善保管备份。给别人看周报时，建议只发导出的文档。
+- 软件只允许打开一个主窗口。重复打开 exe 会回到已打开的窗口。
+
+<p>
+  <img src="https://raw.githubusercontent.com/zhongmorn/WeekFlow/main/docs/screenshots/07-history.png" alt="对比历史版本并恢复为草稿" width="900">
+</p>
 
 ## 许可
 

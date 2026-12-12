@@ -8,10 +8,12 @@ from WeekFlow.models.report import ProjectItem, RecordItem, TodoItem, WeeklyRepo
 from WeekFlow.services import ai
 from WeekFlow.services.ai import AIConfigError, AIService
 from WeekFlow.services.ai_config import AIConfig, DEFAULT_SYSTEM_PROMPT
+from WeekFlow.services.polish_style import PolishStyle
 
 
 @pytest.fixture
 def client(monkeypatch):
+    monkeypatch.setattr(ai, "load_style", PolishStyle)
     config = AIConfig(base_url="https://api.example.test/v1", api_key="fixture-key", model="fixture-model")
     monkeypatch.setattr(ai, "load_ai_config", lambda: config)
     chat = Mock(return_value="连接成功")

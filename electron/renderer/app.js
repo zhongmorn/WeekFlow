@@ -54,16 +54,19 @@ function createWeekflowApi() {
         localReport = emptyReport();
         localReport.report_id = payload.report_id || '1';
         localReport.topic = payload.topic || '';
+        localReport.cycle = payload.cycle || '';
         localStem = payload.stem || localReport.report_id || 'weekly-report';
-        localDirty = true;
+        localDirty = !payload.persist;
       } else if (type === 'replaceReport') {
         localReport = clone(payload.report || emptyReport());
         localDirty = true;
       } else if (type === 'saveCurrent' || type === 'saveAsNamed') {
         if (payload.stem) localStem = payload.stem;
         localDirty = false;
-      } else if (['configureAi', 'testAi', 'polish'].includes(type)) {
+      } else if (['configureAi', 'testAi', 'suggestPolish', 'applyPolish'].includes(type)) {
         return { ok: false, error: { message: '请在 WeekFlow 桌面应用中使用 AI。' } };
+      } else if (type !== 'listReports') {
+        return { ok: false, error: { message: '请在 WeekFlow 桌面应用中操作。' } };
       }
       return { ok: true, state: makeLocalState(localReport, localDirty, localStem) };
     },
@@ -181,11 +184,20 @@ async function bridge(type, payload = {}, options = {}) {
   // A new edit creates a new report object while the previous sync is still running.
   if (type === 'replaceReport' && payload.report !== report()) return state;
   state = result.state;
-  libraryReports = state.available_reports || [];
+  libraryReports = [...(state.available_reports || [])].sort((a, b) => b.modified_time - a.modified_time);
   if (!aiBusy && type !== 'replaceReport') setStatus('');
   normalizeSelection();
   if (type === 'createReport' || type === 'openReport' || options.openEditor) {
     editorOpen = true;
+    currentSection = 'basic';
+    projectMode = 'overview';
+    selectedProjectIndex = 0;
+    selectedImageIndex = selectedRecordIndex = -1;
+    setValue('achievementInput', '');
+    setValue('todoInput', '');
+    if (type === 'openReport' && state.has_draft) {
+      setStatus('已打开自动保存的草稿。可在「历史版本」里对比并恢复上次保存的内容。');
+    }
   }
   if (editorOpen && type === 'replaceReport') {
     // Rebuilding the lists would discard the focused input and its caret.
@@ -201,8 +213,18 @@ async function bridge(type, payload = {}, options = {}) {
 }
 
 async function loadLibrary() {
+  await flushReportChanges();
+  const wasOpen = editorOpen;
+  setValue('reportSearch', '');
+  setBackupStatus('');
   editorOpen = false;
-  await bridge('listReports', {}, { openEditor: false });
+  try {
+    await bridge('listReports');
+  } catch (error) {
+    editorOpen = wasOpen;
+    throw error;
+  }
+  setWeekDefaults();
 }
 
 function renderStartScreen() {
@@ -213,6 +235,7 @@ function renderStartScreen() {
   const hint = $('dataDirectoryHint');
   if (hint && state?.default_directory) {
     hint.textContent = `${state.default_directory}\\data`;
+    hint.title = hint.textContent;
   }
   renderReportLibrary();
 }
@@ -229,20 +252,26 @@ function renderReportLibrary() {
     container.innerHTML = '<div class="empty-library">data 文件夹里还没有周报数据。可以打开已有 JSON 文件，或新建一个文件。</div>';
     return;
   }
-  container.innerHTML = libraryReports.map((item) => {
+  const query = $('reportSearch').value.trim().toLowerCase();
+  const matches = libraryReports.filter(item =>
+    [item.topic, item.name, item.cycle, item.report_id].some(text => String(text || '').toLowerCase().includes(query))
+  );
+  container.innerHTML = matches.map((item) => {
     const title = item.topic?.trim() || item.stem || item.name;
-    const reportId = item.report_id ? `编号：${item.report_id}` : '编号：未填写';
-    const fileName = `文件：data/${item.name}`;
+    const details = [item.cycle, item.report_id, item.name].filter(Boolean).join(' · ');
     return `
       <div class="report-file-row">
         <div>
           <p class="report-file-title">${escapeHtml(title)}</p>
-          <div class="report-file-meta">${escapeHtml(fileName)} · ${escapeHtml(reportId)}</div>
+          <div class="report-file-meta">${escapeHtml(details)}${item.has_draft ? '<span class="draft-badge">有草稿</span>' : ''}</div>
         </div>
-        <button type="button" data-open-report-path="${escapeAttr(item.path)}">打开</button>
+        <div class="library-actions">
+          <button type="button" data-inherit-path="${escapeAttr(item.path)}">继承</button>
+          <button type="button" data-open-report-path="${escapeAttr(item.path)}">打开</button>
+        </div>
       </div>
     `;
-  }).join('');
+  }).join('') || '<div class="empty-library">没有找到匹配的周报。</div>';
 }
 
 function updateReport(mutator, shouldRender = true) {
@@ -269,6 +298,7 @@ function updateCurrentProject(mutator, shouldRender = true) {
 
 function queueReplaceReport() {
   pendingEdit = { report: report(), request: null };
+  setDraftStatus('正在自动保存草稿…');
   window.clearTimeout(renderTimer);
   renderTimer = window.setTimeout(() => {
     flushReportChanges().catch((error) => setStatus(error.message, true));
@@ -279,12 +309,18 @@ async function flushReportChanges() {
   const edit = pendingEdit;
   if (!edit) return;
   window.clearTimeout(renderTimer);
+  edit.failed = false;
   edit.request ??= bridge('replaceReport', { report: edit.report });
   try {
     await edit.request;
-    if (pendingEdit === edit) pendingEdit = null;
+    if (pendingEdit === edit) {
+      pendingEdit = null;
+      updateDraftStatus();
+    }
   } catch (error) {
     edit.request = null;
+    edit.failed = true;
+    if (pendingEdit === edit) updateDraftStatus();
     throw error;
   }
 }
@@ -302,8 +338,17 @@ function render() {
   renderPreview(currentReport);
 }
 
+function updateDraftStatus() {
+  if (pendingEdit?.failed) setDraftStatus('草稿未保存，请重试', 'failed');
+  else if (pendingEdit) setDraftStatus('正在自动保存草稿…');
+  else if (state.has_draft) setDraftStatus('草稿已自动保存 · 待正式保存', 'saved');
+  else setDraftStatus(state.is_dirty ? '尚未保存' : '已正式保存');
+}
+
 function renderChrome(currentReport) {
   $('reportTitle').textContent = currentReport.topic?.trim() || 'WeekFlow';
+  $('reportTitle').title = $('reportTitle').textContent;
+  updateDraftStatus();
   document.title = currentReport.topic?.trim() || 'WeekFlow';
   document.querySelectorAll('#sectionTabs button').forEach((button) => {
     button.classList.toggle('active', button.dataset.section === currentSection);
@@ -447,21 +492,19 @@ function renderProjectOverview(project) {
 function renderProjectImages(project) {
   const images = project.result_images || [];
   const container = $('projectImages');
+  $('removeProjectImageBtn').disabled = selectedImageIndex < 0;
   if (!images.length) {
-    container.innerHTML = '<div class="empty-state">暂无图片。先保存周报后可导入截图。</div>';
+    container.innerHTML = '<div class="empty-state">可粘贴截图或添加本机图片。</div>';
     return;
   }
-  container.innerHTML = images.map((image, index) => `
-    <div class="image-row ${index === selectedImageIndex ? 'active' : ''}" data-image-index="${index}">
-      ${escapeHtml(image)}
-    </div>
-  `).join('');
-  container.querySelectorAll('[data-image-index]').forEach((row) => {
-    row.addEventListener('click', () => {
-      selectedImageIndex = Number(row.dataset.imageIndex);
-      renderProjectImages(project);
-    });
-  });
+  container.innerHTML = images.map((image, index) => {
+    const preview = imagePreview(image);
+    const name = escapeHtml(image.split('/').pop());
+    return `<button type="button" class="image-row ${index === selectedImageIndex ? 'active' : ''}"
+      data-image-index="${index}" title="${escapeAttr(image)}">
+      ${preview ? `<img src="${preview}" loading="lazy" alt="" />` : '无法预览 · '}${name}
+    </button>`;
+  }).join('');
 }
 
 function renderRecords(project) {
@@ -571,11 +614,11 @@ function bindInputs() {
 
 async function openReportFromDialog() {
   const path = await api.openReportDialog();
-  if (path) await bridge('openReport', { path });
+  if (path) await fileAction(() => bridge('openReport', { path }));
 }
 
 async function runAiAction(button, progressMessage, command, payload, successMessage) {
-  if (aiBusy || button.disabled) return;
+  if (closing || aiBusy || button.disabled) return;
   const section = payload?.section_key === 'feeling' ? 'feeling' : currentSection;
   if (command !== 'configureAi' && !state?.ai_status?.configured) {
     setStatus('请先在「基本信息」中点击「设置 AI」。', true, section);
@@ -589,13 +632,20 @@ async function runAiAction(button, progressMessage, command, payload, successMes
   button.textContent = progressMessage.replace(/^AI 正在/, '');
   setStatus(progressMessage, false, section);
   try {
-    const result = await bridge(command, payload);
-    setStatus(successMessage || result.ai_test_message || '', false, section);
+    // The native settings dialog waits for user input and never edits the report.
+    const request = bridge(command, payload);
+    const result = await (command === 'configureAi' ? request : trackAction(request));
+    if (command === 'suggestPolish') {
+      setStatus('');
+      showSuggestions(result.suggestions, payload, section);
+    } else {
+      setStatus(successMessage || result.ai_test_message || '', false, section);
+    }
   } catch (error) {
     setStatus(error?.message || 'AI 操作失败，请检查设置。', true, section);
   } finally {
     aiBusy = false;
-    shell.inert = false;
+    shell.inert = closing;
     button.disabled = false;
     button.textContent = originalText;
     button.focus({ preventScroll: true });
@@ -607,43 +657,30 @@ function bindPolish(buttonId, sectionKey, label) {
   button.addEventListener('click', () => runAiAction(
     button,
     `AI 正在润色${label}...`,
-    'polish',
+    'suggestPolish',
     { section_key: sectionKey, project_index: sectionKey === 'projects' ? selectedProjectIndex : null },
-    `已润色${label}，请检查后保存。`,
   ));
 }
 
 function bindActions() {
-  $('refreshLibraryBtn').addEventListener('click', () => loadLibrary());
+  $('refreshLibraryBtn').addEventListener('click', () => fileAction(loadLibrary));
   $('startOpenReportBtn').addEventListener('click', openReportFromDialog);
   $('exportBackupBtn').addEventListener('click', async () => {
     const path = await api.exportBackupDialog();
     if (!path) return;
-    try {
+    await fileAction(async () => {
       const nextState = await bridge('exportDataBackup', { path });
       setBackupStatus(`已导出：${nextState.backup_path || path}`);
-    } catch (error) {
-      setBackupStatus(error.message);
-    }
+    });
   });
   $('reportLibrary').addEventListener('click', async (event) => {
+    const source = event.target.closest('button[data-inherit-path]');
+    if (source) return selectSource(source.dataset.inheritPath);
     const button = event.target.closest('button[data-open-report-path]');
     if (!button) return;
-    await bridge('openReport', { path: button.dataset.openReportPath });
+    await fileAction(() => bridge('openReport', { path: button.dataset.openReportPath }));
   });
-  $('newReportForm').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const stem = $('newStemInput').value.trim();
-    if (!stem) {
-      setStatus('请先填写文件名');
-      $('newStemInput').focus();
-      return;
-    }
-    const reportId = $('newReportIdInput').value.trim() || stem;
-    const topic = $('newTopicInput').value.trim();
-    await bridge('createReport', { stem, report_id: reportId, topic });
-    await bridge('saveCurrent');
-  });
+  $('newReportForm').addEventListener('submit', createWeek);
 
   $('sectionTabs').addEventListener('click', (event) => {
     const button = event.target.closest('button[data-section]');
@@ -659,11 +696,9 @@ function bindActions() {
     render();
   });
 
-  $('newReportBtn').addEventListener('click', async () => {
-    await loadLibrary();
-  });
+  $('newReportBtn').addEventListener('click', () => fileAction(loadLibrary));
   $('openReportBtn').addEventListener('click', openReportFromDialog);
-  $('saveBtn').addEventListener('click', () => bridge('saveCurrent'));
+  $('saveBtn').addEventListener('click', () => fileAction(() => bridge('saveCurrent')));
   const saveAsButton = $('saveAsBtn');
   if (saveAsButton) {
     saveAsButton.addEventListener('click', () => {
@@ -733,15 +768,15 @@ function bindActions() {
   }));
   $('addProjectImageBtn').addEventListener('click', async () => {
     const path = await api.pickImageDialog();
-    if (path) await bridge('importProjectImage', { project_index: selectedProjectIndex, source_path: path });
+    if (path) await fileAction(() => bridge('importProjectImage', { project_index: selectedProjectIndex, source_path: path }));
   });
   $('removeProjectImageBtn').addEventListener('click', async () => {
     const project = currentProject();
     if (!project || selectedImageIndex < 0) return;
-    await bridge('removeProjectImage', {
+    await fileAction(() => bridge('removeProjectImage', {
       project_index: selectedProjectIndex,
       relative_path: project.result_images[selectedImageIndex],
-    });
+    }));
   });
 
   function selectRecord(event) {
@@ -793,10 +828,11 @@ function escapeAttr(value) {
 async function boot() {
   bindInputs();
   bindActions();
+  bindWorkflows();
   await loadLibrary();
 }
 
 boot().catch((error) => {
   console.error(error);
-  setStatus(error.message);
+  setBackupStatus(error.message);
 });

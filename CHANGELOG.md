@@ -1,5 +1,14 @@
 # Changelog
 
+## 26.12.13
+
+- Start the current week with dates, project names, unfinished tasks and next steps from a selected report. Images and reflections are optional.
+- Save local drafts, compare history and restore up to 30 versions per report. Wait for pending writes on close.
+- Compare AI suggestions by section or project and accept only selected edits. Keep the original draft on failed retries.
+- Choose a shared writing style, editing level and custom instructions for the single configured API.
+- Paste screenshots with Ctrl+V in project results and enlarge thumbnails.
+- Export the current report with images and timeline tables to Word or PDF offline.
+
 ## 26.12.12-2
 
 - Set a single OpenAI-compatible API URL, API key and model once for all reports. WeekFlow no longer requires a shared gateway.

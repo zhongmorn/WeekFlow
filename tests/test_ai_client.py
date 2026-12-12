@@ -8,6 +8,7 @@ import pytest
 
 from WeekFlow.electron_bridge import ElectronBridgeSession
 from WeekFlow.services import ai_client
+from WeekFlow.services import polish_style
 from WeekFlow.services.ai_config import AIConfig, AIConfigError, CHAT_PATH, RESPONSES_PATH
 from WeekFlow.models.report import ProjectItem, RecordItem, TodoItem, WeeklyReport
 
@@ -17,8 +18,9 @@ MODEL = "sample-model"
 
 
 @pytest.fixture
-def api(monkeypatch):
+def api(monkeypatch, tmp_path):
     """Real loopback HTTP, no upstream credentials and no report files."""
+    monkeypatch.setattr(polish_style, "_preferences_path", lambda: tmp_path / "preferences.json")
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -53,6 +55,7 @@ def api(monkeypatch):
 @pytest.mark.parametrize("operation", ["", "/chat/completions", "/responses"])
 def test_bridge_connection_and_polish_over_http(tmp_path, api, operation, monkeypatch):
     monkeypatch.setenv("WEEKFLOW_AI_BASE_URL", api.url + operation)
+    polish_style.PolishStyle("技术汇报", "轻度", "保留原有分段和叙述顺序").save()
     session = ElectronBridgeSession(tmp_path)
     session.handle({"type": "createReport", "payload": {"topic": "内部主题", "report_id": "01"}})
     session.controller.report.one_line_summary = "整理完本星期的工作了"
@@ -73,8 +76,11 @@ def test_bridge_connection_and_polish_over_http(tmp_path, api, operation, monkey
     assert result["ok"] and result["state"]["ai_test_message"] == "连接成功"
     assert "api-fixture" not in repr(result) and api.url not in repr(result)
     assert "内部主题" not in repr(api.requests[0])
+    assert "保留原有分段和叙述顺序" not in repr(api.requests[0])
     reply('{"one_line_summary": "完成了本周工作。"}')
-    result = session.handle({"type": "polish", "payload": {"section_key": "basic_info"}})
+    proposed = session.handle({"type": "suggestPolish", "payload": {"section_key": "basic_info"}})
+    assert proposed["state"]["report"]["one_line_summary"] == "整理完本星期的工作了"
+    result = session.handle({"type": "applyPolish", "payload": {"keys": ["one_line_summary"]}})
     assert result["ok"] and result["state"]["report"]["one_line_summary"] == "完成了本周工作。"
     assert len(api.requests) == 2
     path, header, body = api.requests[1]
@@ -87,11 +93,16 @@ def test_bridge_connection_and_polish_over_http(tmp_path, api, operation, monkey
         assert set(body) == {"model", "messages"}
     assert "内部主题" not in repr(body)
     assert "整理完本星期的工作了" in repr(body)
+    assert "保留原有分段和叙述顺序" in repr(body)
+    assert polish_style.STYLES["技术汇报"] in repr(body)
+    assert polish_style.LEVELS["轻度"] in repr(body)
+    assert "保留原有分段和叙述顺序" not in repr(result)
 
 
 def test_every_section_uses_the_same_endpoint_model_and_prompt_across_reports(tmp_path, api):
     session = ElectronBridgeSession(tmp_path)
     for report_id in ["01", "02"]:
+        session.handle({"type": "createReport", "payload": {"report_id": report_id}})
         session.controller.report = WeeklyReport(
             report_id=report_id, topic="标题保留", one_line_summary="原总结", feeling="原感受",
             projects=[ProjectItem(issue="原结果", records=[RecordItem(change="原变化")])],
@@ -106,7 +117,10 @@ def test_every_section_uses_the_same_endpoint_model_and_prompt_across_reports(tm
         ]:
             polished = json.dumps(expected, ensure_ascii=False).replace("原", "新")
             api.body = json.dumps({"choices": [{"message": {"content": polished}}]}).encode()
-            result = session.handle({"type": "polish", "payload": {"section_key": section, "project_index": 0}})
+            result = session.handle({"type": "suggestPolish", "payload": {"section_key": section, "project_index": 0}})
+            assert result["ok"], result.get("error")
+            keys = [item["key"] for item in result["state"]["suggestions"]]
+            result = session.handle({"type": "applyPolish", "payload": {"keys": keys}})
             assert result["ok"], result.get("error")
             body = api.requests[-1][2]
             assert json.loads(body["messages"][1]["content"].split("输入 JSON：\n")[-1]) == expected

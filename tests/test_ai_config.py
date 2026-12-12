@@ -10,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QLineEdit
 
-from WeekFlow.services import ai_config, ai_settings
+from WeekFlow.services import ai_config, ai_settings, polish_style
 from WeekFlow.services.ai_config import AIConfig, AIConfigError, ai_status, load_ai_config, save_ai_config
 
 
@@ -19,7 +19,8 @@ MODEL = "my-provider/model:latest"
 
 
 @pytest.fixture(autouse=True)
-def isolated_config(monkeypatch):
+def isolated_config(monkeypatch, tmp_path):
+    monkeypatch.setattr(polish_style, "_preferences_path", lambda: tmp_path / "settings.json")
     for var in ai_config._ENV_VARS:
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(ai_config, "_CREDENTIAL", f"WeekFlow/test-{uuid4().hex}")

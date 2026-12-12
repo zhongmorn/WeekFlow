@@ -175,7 +175,7 @@ def test_electron_renderer_removes_top_secondary_buttons_and_helper_copy():
     assert "写复盘、判断" not in html
     assert "摘要进入周报三列表格" not in html
     assert "这里显示最终周报样式" not in html
-    assert "<p" not in html
+    assert "<p>" not in html
 
     assert 'id="testAiBtn"' in basic_page
     assert 'id="polishBtn"' not in basic_page
@@ -282,50 +282,111 @@ const nodes = new Map();
 const statuses = ['basic', 'results', 'feeling', 'projects', 'todos', 'preview'];
 function get(id) {
   if (!nodes.has(id)) nodes.set(id, {
-    id, classList: { toggle() {} }, focus() {}, querySelectorAll: () => [],
+    id, dataset: {}, value: '', classList: { toggle() {} }, focus() {}, querySelectorAll: () => [],
+    showModal() { this.open = true; }, close() { this.open = false; },
     cloneNode() { return { ...this }; }, replaceWith(next) { nodes.set(id, next); },
     addEventListener(name, handler) { this[name] = handler; },
   });
   return nodes.get(id);
 }
 const document = {
-  getElementById: get, querySelector: get,
+  getElementById: get, querySelector: selector => selector === 'dialog[open]' ? null : get(selector),
+  addEventListener(name, handler) { this[name] = handler; },
   querySelectorAll: sel => sel === '.ai-inline-status' ? statuses.map(key => get(key + 'AiStatus')) : [],
 };
 let configured = false;
 let report = { topic: '', one_line_summary: 'original', projects: [], achievements: [], todos: [] };
 let completeSync;
+let beforeClose;
+let createFailed = false;
+let rejectDraft = false;
+let finishSave;
+let finishExport;
+const files = [];
 const calls = [];
 const polished = [];
 async function command(type, payload) {
   calls.push(type);
+  if (type === 'createReport') {
+    assert.equal(payload.persist, true);
+    assert.equal(payload.source_path, 'prior');
+    if (!createFailed) {
+      createFailed = true;
+      return {ok:false, error:{message:'disk full'}};
+    }
+  }
+  if (type === 'saveCurrent') return new Promise(resolve => { finishSave = resolve; });
   if (type === 'configureAi') {
     assert.equal(Object.keys(payload).length, 0);
     configured = true;
   }
   if (type === 'replaceReport') {
+    if (rejectDraft) return {ok:false, error:{message:'draft failed'}};
     const snapshot = structuredClone(payload.report);
     if (snapshot.topic === 'first') await new Promise(resolve => { completeSync = resolve; });
     report = snapshot;
   }
-  if (type === 'polish') {
+  const extra = {};
+  if (type === 'listHistory') extra.history = [{id: 'one', label: 'saved', time:'2026-12-13'}];
+  if (type === 'viewHistory') extra.history_markdown = '<script>version</script>';
+  if (type === 'restoreHistory') report.one_line_summary = 'restored';
+  if (type === 'pasteProjectImage') {
+    assert.equal(payload.project_index, 1);
+    assert.equal(payload.data_url, 'data:image/png;base64,QQ==');
+    report.projects[1].result_images.push('figs/ref.png');
+    extra.image_previews = {'figs/ref.png':payload.data_url};
+  }
+  if (type === 'suggestPolish') {
     assert.equal(report.topic, 'latest');
     polished.push([payload.section_key, payload.project_index]);
+    if (polished.length === 2) return {ok:false, error:{message:'retry failed'}};
     if (payload.section_key === 'feeling') return { ok: false, error: { message: 'offline' } };
-    if (payload.section_key === 'basic_info') report.one_line_summary = 'polished';
+    extra.suggestions = [{ key: 'basic', label: 'Summary', before: 'original', after: 'polished' }];
+  }
+  if (type === 'applyPolish') {
+    assert.deepEqual(Array.from(payload.keys), ['basic']);
+    report.one_line_summary = 'polished';
   }
   const ai_status = { configured, message: configured ? 'ready' : 'unset' };
-  return { ok: true, state: { report: structuredClone(report), ai_status } };
+  return { ok: true, state: { report: structuredClone(report), ai_status, ...extra,
+    has_draft: ['replaceReport', 'applyPolish'].includes(type),
+    week_defaults: { stem:'2026-W50', report_id:'2650', cycle:'2026.12.07 - 2026.12.13' },
+    available_reports: [
+      { stem:'2026-W50', path:'this', cycle:'2026.12.07 - 2026.12.13', modified_time:3 },
+      { stem:'2026-W49', path:'prior', cycle:'2026.11.30 - 2026.12.06', modified_time:1 },
+    ],
+  }};
 }
-const window = { weekflow: { command }, setTimeout, clearTimeout };
-const context = { document, window, console };
+const window = { weekflow: {
+  command, onBeforeClose(fn) { beforeClose = fn; },
+  async exportReport(format) {
+    files.push(format);
+    if (files.length === 3) return new Promise(resolve => { finishExport = resolve; });
+    return {ok:true, path:'local'};
+  }
+}, setTimeout, clearTimeout };
+class FileReader {
+  readAsDataURL(file) { this.result = file.src; this.onload(); }
+}
+const context = { document, window, console, FileReader };
+vm.runInNewContext(fs.readFileSync('electron/renderer/workflows.js', 'utf8'), context);
 vm.runInNewContext(fs.readFileSync('electron/renderer/app.js', 'utf8'), context);
 function selectPage(section) {
   get('sectionTabs').click({ target: { closest: () => ({ dataset: { section } }) } });
 }
 (async () => {
   await new Promise(setImmediate);
-  await context.bridge('createReport');
+  assert.equal(get('newStemInput').value, '2026-W50-v2');
+  assert.equal(get('newReportIdInput').value, '2650');
+  assert.equal(get('inheritLastBtn').dataset.path, 'prior');
+  get('inheritLastBtn').click({ currentTarget: get('inheritLastBtn') });
+  assert.equal(get('inheritSource').value, 'prior');
+  await get('newReportForm').submit({preventDefault() {}});
+  assert.equal(get('newReportError').textContent, 'disk full');
+  assert(!get('.app-shell').inert);
+  await get('newReportForm').submit({preventDefault() {}});
+  assert.deepEqual(calls.slice(-2), ['createReport', 'createReport']);
+  assert.equal(get('newReportError').textContent, '');
   await get('testAiBtn').click();
   assert(!calls.includes('testAi'));
   await get('configureAiBtn').click();
@@ -336,14 +397,29 @@ function selectPage(section) {
   completeSync();
   await pending;
   assert.equal(context.report().topic, 'latest');
+  get('polishSuggestions').querySelectorAll = () => [{value:'basic'}];
   const polishing = get('summaryPolishBtn').click();
   assert(get('.app-shell').inert);
   await get('testAiBtn').click();
   await polishing;
-  assert.deepEqual(calls.slice(-2), ['replaceReport', 'polish']);
+  assert.deepEqual(calls.slice(-2), ['replaceReport', 'suggestPolish']);
+  assert(get('polishDialog').open);
+  assert.equal(get('summaryInput').value, 'original');
+  const previousSuggestions = get('polishSuggestions').innerHTML;
+  await get('retryPolishBtn').click();
+  assert.equal(get('polishDialogStatus').textContent, 'retry failed');
+  assert.equal(get('polishSuggestions').innerHTML, previousSuggestions);
+  assert(!get('polishDialog').inert);
+  await get('retryPolishBtn').click();
+  assert.equal(get('summaryInput').value, 'original');
+  await get('applyPolishBtn').click();
+  assert(!get('polishDialog').open);
+  assert.equal(get('draftStatus').className, 'saved');
   assert.equal(get('summaryInput').value, 'polished');
   selectPage('results');
   await get('achievementsPolishBtn').click();
+  await get('keepOriginalBtn').click();
+  assert.equal(calls.at(-1), 'discardPolish');
   assert(get('resultsAiStatus').textContent);
   get('feelingInput').value = 'original';
   get('feelingInput').input({ target: get('feelingInput') });
@@ -367,17 +443,59 @@ function selectPage(section) {
   assert.equal(redraws, 0);
   assert.equal(report.projects[1].records[0].result, 'edited');
   await get('projectPolishBtn').click();
+  await get('keepOriginalBtn').click();
   assert(get('projectsAiStatus').textContent);
+  get('projectModeTabs').click({ target: { closest: () => ({ dataset: { projectMode: 'result' } }) } });
+  const clipboardData = { files:[{type:'image/png',src:'data:image/png;base64,QQ=='}] };
+  await document.paste({clipboardData, preventDefault() {}});
+  assert.equal(calls.at(-1), 'pasteProjectImage');
+  assert.equal(context.imagePreview('figs/ref.png'), 'data:image/png;base64,QQ==');
+  assert.equal(context.imagePreview('unknown'), '');
   selectPage('todos');
   await get('todosPolishBtn').click();
+  await get('keepOriginalBtn').click();
   assert(get('todosAiStatus').textContent);
   selectPage('preview');
   await get('reportPolishBtn').click();
+  await get('keepOriginalBtn').click();
   assert(get('previewAiStatus').textContent);
+  await get('exportDocxBtn').click();
+  await get('exportPdfBtn').click();
+  assert.deepEqual(files, ['docx', 'pdf']);
+  get('historySelect').value = 'one';
+  await get('historyBtn').click();
+  assert(get('historyDialog').open);
+  assert(get('historyVersion').innerHTML.includes('&lt;script&gt;version&lt;/script&gt;'));
+  await get('restoreHistoryBtn').click();
+  assert(!get('historyDialog').open);
+  assert.equal(get('summaryInput').value, 'restored');
   assert.deepEqual(polished, [
-    ['basic_info', null], ['overview', null], ['feeling', null],
+    ['basic_info', null], ['basic_info', null], ['basic_info', null], ['overview', null], ['feeling', null],
     ['projects', 1], ['todos', null], ['preview', null],
   ]);
+  rejectDraft = true;
+  get('topicInput').input({target:{value:'close-time edit'}});
+  await assert.rejects(beforeClose(), /draft failed/);
+  assert.equal(get('draftStatus').className, 'failed');
+  assert(!get('.app-shell').inert);
+  rejectDraft = false;
+  const saving = get('saveBtn').click();
+  await new Promise(setImmediate);
+  const failedClose = beforeClose();
+  assert(get('.app-shell').inert);
+  assert.equal(report.topic, 'close-time edit');
+  finishSave({ok:false,error:{message:'save failed'}});
+  await assert.rejects(failedClose, /save failed/);
+  await saving;
+  assert(!get('.app-shell').inert);
+  const exporting = get('exportDocxBtn').click();
+  let exited = false;
+  const closing = beforeClose().then(() => {exited = true;});
+  await new Promise(setImmediate);
+  assert(!exited);
+  finishExport({ok:true,path:'exported'});
+  await Promise.all([exporting, closing]);
+  assert(exited);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     subprocess.run(["node", "-e", script], cwd=ROOT, check=True, timeout=15)

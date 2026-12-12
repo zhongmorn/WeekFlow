@@ -7,10 +7,11 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div class="app-shell">
+    <div class="app-shell library-mode">
       <header class="topbar">
         <div class="brand">
           <strong id="reportTitle">WeekFlow</strong>
+          <span id="draftStatus" role="status"></span>
         </div>
         <nav class="section-tabs" id="sectionTabs" aria-label="主要页面">
           <button data-section="basic" class="active">基本信息</button>
@@ -23,7 +24,15 @@
           <div class="compact-actions" id="fileActions">
             <button id="newReportBtn">新建</button>
             <button id="openReportBtn">打开</button>
-            <button id="saveBtn" class="primary">保存</button>
+            <button id="saveBtn" class="primary" title="将当前内容保存到 JSON 和 Markdown 文件">保存</button>
+            <button id="historyBtn">历史版本</button>
+            <details id="exportMenu">
+              <summary>导出</summary>
+              <div class="export-options">
+                <button id="exportDocxBtn" type="button">Word 文档 (.docx)</button>
+                <button id="exportPdfBtn" type="button">PDF 文档 (.pdf)</button>
+              </div>
+            </details>
             <button id="openPreviewBtn">独立预览</button>
           </div>
         </div>
@@ -31,38 +40,59 @@
 
       <section class="start-screen" id="startScreen" aria-label="启动页">
         <section class="library-card">
-          <div class="section-head">
-            <h1>选择 data 里的文件</h1>
-          </div>
-          <div class="library-toolbar">
-            <span id="dataDirectoryHint">data</span>
+          <div class="section-head library-toolbar">
+            <h1>我的周报</h1>
             <div class="library-actions">
-              <button id="startOpenReportBtn" class="primary" type="button">打开已有文件</button>
+              <button id="startOpenReportBtn" type="button">打开已有文件</button>
               <button id="exportBackupBtn" type="button">导出备份</button>
               <button id="refreshLibraryBtn" type="button">刷新</button>
             </div>
           </div>
-          <div class="backup-status" id="backupStatus"></div>
+          <input type="search" id="reportSearch" aria-label="搜索周报" placeholder="搜索标题、文件名、日期或编号" />
           <div class="report-library" id="reportLibrary"></div>
+          <div class="library-footer">
+            <div class="backup-status" id="backupStatus" role="status"></div>
+            <span id="dataDirectoryHint">data</span>
+          </div>
         </section>
 
         <section class="library-card new-file-card">
-          <div class="section-head">
-            <h1>新建数据文件</h1>
+          <div class="section-head library-toolbar">
+            <h1>新建周报</h1>
+            <button id="inheritLastBtn" type="button">继承上周</button>
           </div>
           <form id="newReportForm" class="new-report-form">
             <label>
-              文件名
-              <input id="newStemInput" placeholder="例如：2026-week-01" autocomplete="off" required />
+              从哪里开始
+              <select id="inheritSource"><option value="">空白新建</option></select>
+            </label>
+            <fieldset id="inheritOptions" hidden>
+              <legend>沿用内容</legend>
+              <label><input type="checkbox" id="inheritProjects" checked />项目</label>
+              <label><input type="checkbox" id="inheritTodos" checked />未完成待办</label>
+              <label><input type="checkbox" id="inheritImages" />结果图片</label>
+              <label><input type="checkbox" id="inheritFeeling" />本周感受</label>
+              <label><input type="checkbox" id="inheritPlans" checked />将项目的下一步加入待办</label>
+            </fieldset>
+            <div class="new-file-fields">
+              <label>
+                文件名
+                <input id="newStemInput" placeholder="例如：2026-week-01" autocomplete="off" required />
+              </label>
+              <label>
+                编号
+                <input id="newReportIdInput" placeholder="例如：2601" autocomplete="off" />
+              </label>
+            </div>
+            <label>
+              周期
+              <input id="newCycleInput" placeholder="例如：2026.01.05 - 2026.01.11" autocomplete="off" />
             </label>
             <label>
-              编号
-              <input id="newReportIdInput" placeholder="例如：01；不填则使用文件名" autocomplete="off" />
-            </label>
-            <label>
-              项目名称
+              标题
               <input id="newTopicInput" placeholder="例如：社区活动筹备与资料整理" autocomplete="off" />
             </label>
+            <div id="newReportError" class="error-message" role="alert"></div>
             <button id="createFromStartBtn" class="primary" type="submit">新建文件</button>
           </form>
         </section>
@@ -84,7 +114,7 @@
                     <span>可选</span>
                     <div id="aiConfigStatus" role="status"></div>
                   </div>
-                  <div class="ai-notice">在本机设置一次接口地址、API Key 和模型名，所有页面都用这套设置。测试连接不会发送周报。</div>
+                  <div class="ai-notice">接口地址、API Key 和模型名只需设置一次。可在「设置 AI」里调整润色提示词。测试连接不会发送周报。</div>
                   <div class="button-row">
                     <button id="configureAiBtn" type="button">设置 AI</button>
                     <button id="testAiBtn" type="button">测试 AI</button>
@@ -97,7 +127,7 @@
                     <button id="summaryPolishBtn" type="button">AI 润色总结</button>
                   </div>
                   <textarea id="summaryInput" class="medium-textarea" placeholder="写下本周的重点，再让 AI 润色已有文字。"></textarea>
-                  <div class="ai-notice">点击润色时，待润色的文字会发送到你设置的 AI 接口。</div>
+                  <div class="ai-notice">点击润色时，待润色的文字会发送到你设置的 AI 接口。对比后再决定采用哪些修改。</div>
                 </div>
               </div>
             </section>
@@ -195,10 +225,9 @@
                           <textarea id="projectResultInput" placeholder="例如：已交付测试版，安装包路径为..."></textarea>
                         </label>
                         <div class="image-zone">
-                          <label>
-                            结果图片
-                            <div id="projectImages" class="image-list"></div>
-                          </label>
+                          <strong>结果图片</strong>
+                          <span class="ai-notice">按 Ctrl+V 粘贴截图，点击缩略图查看大图。</span>
+                          <div id="projectImages" class="image-list"></div>
                           <div class="button-row">
                             <button id="addProjectImageBtn">添加图片</button>
                             <button id="removeProjectImageBtn">删除选中图片</button>
@@ -278,6 +307,43 @@
         </main>
       </div>
     </div>
+    <dialog id="polishDialog" aria-labelledby="polishHeading">
+      <header class="dialog-heading">
+        <h2 id="polishHeading">对比润色结果</h2>
+        <span id="suggestionCount"></span>
+      </header>
+      <div class="compare-labels"><strong>原文</strong><strong>润色建议</strong></div>
+      <div id="polishSuggestions" class="suggestions"></div>
+      <div class="dialog-status" id="polishDialogStatus" role="status"></div>
+      <footer class="dialog-actions">
+        <button id="retryPolishBtn">重新润色</button>
+        <button id="keepOriginalBtn">保留原文</button>
+        <button id="applyPolishBtn" class="primary">采用所选修改</button>
+      </footer>
+    </dialog>
+    <dialog id="historyDialog" aria-labelledby="historyHeading">
+      <header class="dialog-heading">
+        <h2 id="historyHeading">历史版本</h2>
+        <select id="historySelect" aria-label="选择历史版本"></select>
+      </header>
+      <div class="compare-labels"><strong>当前内容</strong><strong>所选版本</strong></div>
+      <div class="history-comparison">
+        <pre id="historyCurrent"></pre><pre id="historyVersion"></pre>
+      </div>
+      <div id="historyStatus" class="dialog-status" role="status"></div>
+      <footer class="dialog-actions">
+        <button id="closeHistoryBtn">关闭</button>
+        <button id="restoreHistoryBtn" class="primary">恢复为草稿</button>
+      </footer>
+    </dialog>
+    <dialog id="imageDialog" aria-labelledby="imageName">
+      <header class="dialog-heading">
+        <h2 id="imageName">结果图片</h2>
+        <button id="closeImageBtn">关闭</button>
+      </header>
+      <img id="largeImage" alt="项目结果大图" />
+    </dialog>
+    <script src="./workflows.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>

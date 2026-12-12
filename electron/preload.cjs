@@ -13,6 +13,20 @@ contextBridge.exposeInMainWorld('weekflow', {
   exportBackupDialog() {
     return ipcRenderer.invoke('dialog:exportBackup');
   },
+  exportReport(format) {
+    return ipcRenderer.invoke('dialog:exportReport', format);
+  },
+  onBeforeClose(callback) {
+    ipcRenderer.on('editor:flush', async () => {
+      try {
+        await callback();
+        ipcRenderer.send('editor:flushed', true);
+      } catch {
+        ipcRenderer.send('editor:flushed', false);
+      }
+    });
+    ipcRenderer.send('editor:ready');
+  },
   openPreviewWindow(html) {
     return ipcRenderer.invoke('preview:open', html);
   },
