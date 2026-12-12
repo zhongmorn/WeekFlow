@@ -11,7 +11,7 @@ from WeekFlow.services.ai_config import (
 )
 
 
-class GatewayDialog(QDialog):
+class AISettingsDialog(QDialog):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("WeekFlow · 设置 AI")
@@ -19,19 +19,24 @@ class GatewayDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(10)
-        layout.addWidget(QLabel("共享网关地址"))
+        layout.addWidget(QLabel("接口地址（Base URL）"))
         self.url = QLineEdit()
-        self.url.setPlaceholderText("https://gateway.example.com/openai_passthrough/v1")
+        self.url.setPlaceholderText("https://api.example.com/v1")
         layout.addWidget(self.url)
-        layout.addWidget(QLabel("WeekFlow 专用虚拟密钥"))
+        layout.addWidget(QLabel("API Key"))
         self.key = QLineEdit()
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
-        self.key.setPlaceholderText("请向管理员获取，勿填模型厂商密钥或管理密钥")
+        self.key.setPlaceholderText("填写服务商密钥，本机免密接口可留空")
         layout.addWidget(self.key)
+        layout.addWidget(QLabel("模型名称（Model）"))
+        self.model = QLineEdit()
+        self.model.setPlaceholderText("填写服务商提供的模型名称或接入点 ID")
+        layout.addWidget(self.model)
 
         self.note = QLabel(
-            "模型由网关分配。设置保存在当前用户的 Windows 凭据管理器中，"
-            "所有周报共用。更改地址时请重新输入密钥。"
+            "所有周报都用这个接口润色。支持 OpenAI 兼容的基础地址和完整的 "
+            "/chat/completions 或 /responses 地址。设置保存在 Windows 凭据管理器中，"
+            "更改地址后请重新输入密钥。"
         )
         self.note.setWordWrap(True)
         self.note.setTextFormat(Qt.TextFormat.PlainText)
@@ -51,18 +56,19 @@ class GatewayDialog(QDialog):
             return
         self.url.setText(current.base_url)
         self.key.setText(current.api_key)
+        self.model.setText(current.model)
         self.url.textChanged.connect(self.key.clear)
 
     def _save(self) -> None:
         try:
-            save_ai_config(AIConfig(self.url.text(), self.key.text()))
+            save_ai_config(AIConfig(self.url.text(), self.key.text(), self.model.text()))
         except AIConfigError as exc:
             QMessageBox.warning(self, "未保存", str(exc))
             return
         self.accept()
 
     def _clear(self) -> None:
-        answer = QMessageBox.question(self, "清除设置", "清除本机 WeekFlow 的网关地址和虚拟密钥？周报内容会保留。")
+        answer = QMessageBox.question(self, "清除设置", "清除本机 WeekFlow 的接口地址、API Key 和模型名称？周报内容会保留。")
         if answer != QMessageBox.StandardButton.Yes:
             return
         try:
@@ -75,11 +81,11 @@ class GatewayDialog(QDialog):
 
 def configure_ai() -> None:
     if managed_by_environment():
-        raise AIConfigError("AI 由环境变量管理。请修改 WEEKFLOW_GATEWAY_URL 和 WEEKFLOW_GATEWAY_KEY 后重启。")
+        raise AIConfigError("AI 由环境变量管理。请修改 WEEKFLOW_AI_BASE_URL、WEEKFLOW_AI_API_KEY 和 WEEKFLOW_AI_MODEL 后重启。")
     # The standalone Electron bridge does not otherwise need a Qt event loop.
     if QApplication.instance() is None:
         QApplication([])
-    dialog = GatewayDialog()
+    dialog = AISettingsDialog()
     dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
     dialog.exec()
     dialog.key.clear()

@@ -1,11 +1,17 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import zipfile
+from functools import lru_cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
+from urllib.parse import unquote
+
+from PySide6.QtCore import QBuffer, QIODevice, Qt
+from PySide6.QtGui import QImageReader
 
 from WeekFlow.controllers.editor_controller import EditorController
 from WeekFlow.models.report import WeeklyReport
@@ -140,16 +146,15 @@ class ElectronBridgeSession:
     def _state(self) -> dict[str, Any]:
         report = self.controller.report
         markdown = self.controller.render_markdown()
+        preview = build_preview_document(report, section_key="preview", theme_key=report.preview_theme)
+        if self.controller.current_json_path:
+            preview = _local_preview(preview, self.controller.current_json_path.parent)
         return {
             "report": report.to_dict(),
             "ai_status": self._ai_status,
             "title": render_title(report.report_id),
             "markdown": markdown,
-            "preview_html": build_preview_document(
-                report,
-                section_key="preview",
-                theme_key=report.preview_theme,
-            ),
+            "preview_html": preview,
             "is_dirty": self.controller.is_dirty,
             "default_directory": str(self.default_directory),
             "current_json_path": _path_or_none(self.controller.current_json_path),
@@ -235,6 +240,45 @@ class ElectronBridgeSession:
         finally:
             temporary.unlink(missing_ok=True)
         return backup_path
+
+
+@lru_cache(maxsize=24)
+def _thumbnail(path: Path, modified_ns: int) -> str:
+    # Cache by path and modification time so typing doesn't repeatedly decode images.
+    reader = QImageReader(str(path))
+    size = reader.size()
+    if not size.isValid() or size.width() * size.height() > 48_000_000:
+        return ""
+    if max(size.width(), size.height()) > 900:
+        reader.setScaledSize(size.scaled(900, 900, Qt.AspectRatioMode.KeepAspectRatio))
+    reader.setAutoTransform(True)
+    image = reader.read()
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    if image.isNull() or not image.save(buffer, "JPEG", 84):
+        return ""
+    return "data:image/jpeg;base64," + bytes(buffer.data().toBase64()).decode("ascii")
+
+
+def _local_preview(html: str, directory: Path) -> str:
+    # A sandboxed srcdoc cannot resolve report-relative images. Keep thumbnails
+    # in the local preview only, outside the Markdown and text sent to AI.
+    def embed(match: re.Match) -> str:
+        filename = unquote(match[1])
+        if "/" in filename or "\\" in filename or ":" in filename:
+            return match[0]
+        path = directory / "figs" / filename
+        if path.suffix.lower() not in {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".gif"}:
+            return match[0]
+        try:
+            if path.resolve().parent != directory.resolve() / "figs":
+                return match[0]
+            source = _thumbnail(path, path.stat().st_mtime_ns)
+        except (OSError, RuntimeError):
+            return match[0]
+        return f'<img src="{source}"' if source else match[0]
+
+    return re.sub(r'<img src="figs/([^"]+)"', embed, html)
 
 
 def _safe_stem(raw: str, required: bool = False) -> str:

@@ -14,62 +14,80 @@ from WeekFlow.services import ai_config, ai_settings
 from WeekFlow.services.ai_config import AIConfig, AIConfigError, ai_status, load_ai_config, save_ai_config
 
 
-BASE = "https://gateway.example.test/openai_passthrough/v1"
+BASE = "https://api.example.test/v1"
+MODEL = "my-provider/model:latest"
 
 
 @pytest.fixture(autouse=True)
 def isolated_config(monkeypatch):
-    monkeypatch.delenv("WEEKFLOW_GATEWAY_KEY", raising=False)
-    monkeypatch.delenv("WEEKFLOW_GATEWAY_URL", raising=False)
+    for var in ai_config._ENV_VARS:
+        monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(ai_config, "_CREDENTIAL", f"WeekFlow/test-{uuid4().hex}")
 
 
-@pytest.mark.parametrize("suffix", ["", "/chat/completions", "/responses"])
-def test_gateway_paths_are_explicit(suffix):
-    config = AIConfig(f"  {BASE}{suffix}/  ", " mock-virtual-key ")
-    assert config.endpoint == BASE + (suffix or "/chat/completions")
-    assert config.api_key == "mock-virtual-key"
+@pytest.mark.parametrize("base,endpoint", [
+    ("https://api.example.test", BASE + "/chat/completions"),
+    (BASE + "/", BASE + "/chat/completions"),
+    (BASE + "/chat/completions/", BASE + "/chat/completions"),
+    (BASE + "/responses", BASE + "/responses"),
+    ("https://api.test/api/v3", "https://api.test/api/v3/chat/completions"),
+    ("https://api.test/compatible-mode/v1/", "https://api.test/compatible-mode/v1/chat/completions"),
+    ("https://api.test:8080/custom/prefix", "https://api.test:8080/custom/prefix/chat/completions"),
+])
+def test_one_user_supplied_endpoint(base, endpoint):
+    config = AIConfig(f"  {base}  ", " mock-key ", f"  {MODEL} ")
+    assert config.endpoint == endpoint
+    assert config.api_key == "mock-key" and config.model == MODEL
     assert config.api_key not in repr(config)
 
 
 @pytest.mark.parametrize("url", [
-    "", "https://provider.example/v1", "https://example.test/console",
-    "http://example.test/openai_passthrough/v1",
-    "https://{host}/openai_passthrough/v1",
-    "https://user@example.test/openai_passthrough/v1",
-    "https://example.test:70000/openai_passthrough/v1",
-    "https://example.test:0/openai_passthrough/v1",
-    "https://[bad-host/openai_passthrough/v1",
-    "file:///openai_passthrough/v1",
+    "", "http://example.test/v1", "https://example.test/console", "https://console.provider.example/v1",
+    "https://{host}/v1", "https://user@example.test/v1", "https://example.test:70000/v1",
+    "https://example.test:0/v1", "https://[bad-host/v1", "file:///v1", "http://localhost.example.test/v1",
     BASE + "/images/generations", BASE + "/../models", BASE + "/responses/chat/completions",
     BASE + "?key=private", BASE + "#fragment", BASE + "\n/test",
 ])
-def test_rejects_non_gateway_addresses_and_arbitrary_operations(url):
+def test_rejects_unsafe_or_invalid_addresses(url):
     with pytest.raises(AIConfigError) as exc:
-        AIConfig(url, "mock-key")
+        AIConfig(url, "mock-key", MODEL)
     assert "private" not in str(exc.value)
 
 
 @pytest.mark.parametrize("key", ["", "  ", "value\nHeader: xx", "Bearer fake", "a" * 513])
 def test_invalid_key_is_rejected(key):
-    with pytest.raises(AIConfigError):
-        AIConfig(BASE, key)
+    with pytest.raises(AIConfigError, match="API Key"):
+        AIConfig(BASE, key, MODEL)
 
 
-def test_environment_is_an_independent_pair_and_never_exported(monkeypatch):
+@pytest.mark.parametrize("model", ["", "   ", "invalid\nmodel"])
+def test_model_is_required(model):
+    with pytest.raises(AIConfigError, match="模型"):
+        AIConfig(BASE, "mock-key", model)
+
+
+@pytest.mark.parametrize("host", ["localhost", "127.0.0.1", "[::1]"])
+def test_local_model_can_run_without_key(host):
+    config = AIConfig(f"http://{host}:1234/v1", "", "local-model")
+    assert config.endpoint == f"http://{host}:1234/v1/chat/completions"
+
+
+def test_environment_never_combines_settings_or_exports_secrets(monkeypatch):
     def fail():
-        pytest.fail("Do not read a saved key with an environment URL")
+        pytest.fail("Do not read saved settings when an environment URL is configured")
 
     monkeypatch.setattr(ai_config, "_credential_store", fail)
-    monkeypatch.setenv("WEEKFLOW_GATEWAY_URL", BASE)
+    monkeypatch.setenv("WEEKFLOW_AI_BASE_URL", BASE)
     assert not ai_status()["configured"]
     with pytest.raises(AIConfigError):
         load_ai_config()
-    monkeypatch.setenv("WEEKFLOW_GATEWAY_KEY", "private-fixture")
-    assert load_ai_config() == AIConfig(BASE, "private-fixture")
+    monkeypatch.setenv("WEEKFLOW_AI_API_KEY", "private-fixture")
+    assert not ai_status()["configured"]
+    monkeypatch.setenv("WEEKFLOW_AI_MODEL", MODEL)
+    assert load_ai_config() == AIConfig(BASE, "private-fixture", MODEL)
     status = ai_status()
     assert status["configured"]
-    assert "private-fixture" not in repr(status) and BASE not in repr(status)
+    assert all(value not in repr(status) for value in (BASE, MODEL, "private-fixture"))
     with pytest.raises(AIConfigError):
         save_ai_config(None)
 
@@ -77,7 +95,7 @@ def test_environment_is_an_independent_pair_and_never_exported(monkeypatch):
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows credentials")
 def test_windows_user_store_round_trip():
     pytest.importorskip("win32cred")
-    config = AIConfig(BASE, "test-only-value")
+    config = AIConfig(BASE, "test-only-value", "模型名称-2026")
     assert not ai_status()["configured"]
     try:
         save_ai_config(config)
@@ -88,17 +106,18 @@ def test_windows_user_store_round_trip():
     assert not ai_status()["configured"]
 
 
-def test_editing_gateway_clears_key_and_saving_uses_new_pair(monkeypatch):
-    monkeypatch.setattr(ai_settings, "load_ai_config", lambda: AIConfig(BASE, "old-fixture"))
+def test_editing_url_clears_key_and_saving_replaces_all_settings(monkeypatch):
+    monkeypatch.setattr(ai_settings, "load_ai_config", lambda: AIConfig(BASE, "old-fixture", MODEL))
     saved = []
     monkeypatch.setattr(ai_settings, "save_ai_config", saved.append)
     app = QApplication.instance() or QApplication([])
-    dialog = ai_settings.GatewayDialog()
+    dialog = ai_settings.AISettingsDialog()
     assert dialog.key.echoMode() == QLineEdit.EchoMode.Password
-    assert dialog.key.text() == "old-fixture"
+    assert dialog.key.text() == "old-fixture" and dialog.model.text() == MODEL
     dialog.url.setText(BASE + "/responses")
     assert dialog.key.text() == ""
     dialog.key.setText("new-fixture")
+    dialog.model.setText("new-model")
     dialog._save()
-    assert saved == [AIConfig(BASE + "/responses", "new-fixture")]
+    assert saved == [AIConfig(BASE + "/responses", "new-fixture", "new-model")]
     dialog.close()

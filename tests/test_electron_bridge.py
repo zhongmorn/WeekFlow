@@ -16,6 +16,22 @@ def test_electron_bridge_creates_data_tree_at_startup(tmp_path: Path):
     assert not (tmp_path / "data" / "figs").exists()
 
 
+def test_sandboxed_preview_has_local_image_but_report_payload_stays_text_only(tmp_path):
+    from WeekFlow.electron_bridge import _local_preview
+
+    session = ElectronBridgeSession(tmp_path)
+    session.handle({"type": "createReport", "payload": {"report_id": "01"}})
+    session.handle({"type": "saveCurrent"})
+    image = Path(__file__).resolve().parents[1] / "examples/data/demo-community/figs/demo-result-01.png"
+    result = session.handle({"type": "importProjectImage", "payload": {"project_index": 0, "source_path": str(image)}})
+    state = result["state"]
+    assert 'src="data:image/jpeg;base64,' in state["preview_html"]
+    assert "data:image/" not in state["markdown"] + repr(state["report"])
+    assert "figs/demo-result-01.png" in state["markdown"]
+    outside = '<img src="figs/..%2Ffigs%2Fdemo-result-01.png" />'
+    assert _local_preview(outside, tmp_path / "data/01") == outside
+
+
 def test_electron_bridge_creates_updates_and_saves_report(tmp_path: Path):
     session = ElectronBridgeSession(default_directory=tmp_path)
 
@@ -185,8 +201,9 @@ def test_electron_bridge_returns_structured_error_for_unknown_command(tmp_path: 
 
 
 def test_old_credentials_never_enter_renderer_or_backups(tmp_path, monkeypatch):
-    monkeypatch.setenv("WEEKFLOW_GATEWAY_URL", "https://machine.example.test/openai_passthrough/v1")
-    monkeypatch.setenv("WEEKFLOW_GATEWAY_KEY", "machine-secret")
+    monkeypatch.setenv("WEEKFLOW_AI_BASE_URL", "https://machine.example.test/v1")
+    monkeypatch.setenv("WEEKFLOW_AI_API_KEY", "machine-secret")
+    monkeypatch.setenv("WEEKFLOW_AI_MODEL", "machine-model")
     session = ElectronBridgeSession(tmp_path)
     path = tmp_path / "data" / "old.json"
     original = {
@@ -197,7 +214,7 @@ def test_old_credentials_never_enter_renderer_or_backups(tmp_path, monkeypatch):
     opened = session.handle({"type": "openReport", "payload": {"path": str(path)}})
     assert opened["ok"] and opened["state"]["ai_status"]["configured"]
     assert "ai" not in opened["state"]["report"]
-    for private in ("machine-secret", "machine.example.test", "legacy-secret", "untrusted.test"):
+    for private in ("machine-secret", "machine.example.test", "machine-model", "legacy-secret", "untrusted.test"):
         assert private not in repr(opened)
     destination = tmp_path / "backup.zip"
     result = session.handle({"type": "exportDataBackup", "payload": {"path": str(destination)}})

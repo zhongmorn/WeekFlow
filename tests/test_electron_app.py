@@ -215,7 +215,10 @@ def test_electron_basic_page_integrates_info_ai_and_inline_actions():
     assert 'id="aiConfigStatus" role="status"' in basic_page
     assert 'id="feelingAiStatus" role="status"' in html
     assert "测试连接不会发送周报" in basic_page
-    assert "周报文字会发往共享网关" in basic_page
+    assert "接口地址、API Key 和模型名" in basic_page
+    assert "待润色的文字会发送到你设置的 AI 接口" in basic_page
+    assert "生成总结" not in basic_page
+    assert "网关" not in html + app_js
     assert 'title="周报预览" sandbox' in html
     assert 'class="ai-optional-title"' in basic_page
     assert 'class="basic-info-fields"' not in basic_page
@@ -236,7 +239,7 @@ def test_electron_basic_page_integrates_info_ai_and_inline_actions():
         assert legacy_field not in html + app_js
     assert "state.ai_status" in app_js
     assert "'configureAi'" in app_js
-    assert "section_key: 'basic_info'" in app_js
+    assert "bindPolish('summaryPolishBtn', 'basic_info'" in app_js
     assert ".basic-integrated-panel" in styles
     assert ".basic-form-grid" in styles
     assert ".ai-settings" in styles
@@ -248,38 +251,52 @@ def test_electron_basic_page_integrates_info_ai_and_inline_actions():
 
 def test_electron_ai_actions_show_immediate_progress_state():
     app_js = (ROOT / "electron" / "renderer" / "app.js").read_text(encoding="utf-8")
+    html = (ROOT / "electron" / "renderer" / "index.html").read_text(encoding="utf-8")
 
     assert "async function runAiAction" in app_js
     assert "button.disabled = true" in app_js
-    assert "setStatus(progressMessage)" in app_js
+    assert "setStatus(progressMessage, false, section)" in app_js
     assert "AI 正在测试连接..." in app_js
-    assert "AI 正在润色总结..." in app_js
-    assert "AI 正在润色本周感受..." in app_js
+    assert "AI 正在润色${label}..." in app_js
+    for page, button, status in (
+        ("basic", "summaryPolishBtn", "basic"),
+        ("results", "achievementsPolishBtn", "results"),
+        ("results", "polishBtn", "feeling"),
+        ("projects", "projectPolishBtn", "projects"),
+        ("todos", "todosPolishBtn", "todos"),
+        ("preview", "reportPolishBtn", "preview"),
+    ):
+        region = html.split(f'id="page-{page}"', 1)[1].split('id="page-', 1)[0]
+        assert f'id="{button}"' in region
+        assert f'id="{status}AiStatus" role="status"' in region
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required for the renderer")
 def test_ai_actions_sync_new_edits_and_unlock_after_failure():
-    # Exercise the renderer with an in-memory bridge and no live gateway.
+    # Exercise the renderer with an in-memory bridge and no live AI service.
     script = r"""
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
 const nodes = new Map();
+const statuses = ['basic', 'results', 'feeling', 'projects', 'todos', 'preview'];
 function get(id) {
   if (!nodes.has(id)) nodes.set(id, {
     id, classList: { toggle() {} }, focus() {}, querySelectorAll: () => [],
+    cloneNode() { return { ...this }; }, replaceWith(next) { nodes.set(id, next); },
     addEventListener(name, handler) { this[name] = handler; },
   });
   return nodes.get(id);
 }
 const document = {
   getElementById: get, querySelector: get,
-  querySelectorAll: sel => sel === '.ai-inline-status' ? [get('aiInlineStatus'), get('feelingAiStatus')] : [],
+  querySelectorAll: sel => sel === '.ai-inline-status' ? statuses.map(key => get(key + 'AiStatus')) : [],
 };
 let configured = false;
-let report = { topic: '', projects: [] };
+let report = { topic: '', one_line_summary: 'original', projects: [], achievements: [], todos: [] };
 let completeSync;
 const calls = [];
+const polished = [];
 async function command(type, payload) {
   calls.push(type);
   if (type === 'configureAi') {
@@ -293,8 +310,9 @@ async function command(type, payload) {
   }
   if (type === 'polish') {
     assert.equal(report.topic, 'latest');
+    polished.push([payload.section_key, payload.project_index]);
     if (payload.section_key === 'feeling') return { ok: false, error: { message: 'offline' } };
-    report.one_line_summary = 'polished';
+    if (payload.section_key === 'basic_info') report.one_line_summary = 'polished';
   }
   const ai_status = { configured, message: configured ? 'ready' : 'unset' };
   return { ok: true, state: { report: structuredClone(report), ai_status } };
@@ -302,6 +320,9 @@ async function command(type, payload) {
 const window = { weekflow: { command }, setTimeout, clearTimeout };
 const context = { document, window, console };
 vm.runInNewContext(fs.readFileSync('electron/renderer/app.js', 'utf8'), context);
+function selectPage(section) {
+  get('sectionTabs').click({ target: { closest: () => ({ dataset: { section } }) } });
+}
 (async () => {
   await new Promise(setImmediate);
   await context.bridge('createReport');
@@ -321,13 +342,42 @@ vm.runInNewContext(fs.readFileSync('electron/renderer/app.js', 'utf8'), context)
   await polishing;
   assert.deepEqual(calls.slice(-2), ['replaceReport', 'polish']);
   assert.equal(get('summaryInput').value, 'polished');
-  get('sectionTabs').click({ target: { closest: () => ({ dataset: { section: 'results' } }) } });
-  get('feelingInput').input({ target: { value: 'original' } });
+  selectPage('results');
+  await get('achievementsPolishBtn').click();
+  assert(get('resultsAiStatus').textContent);
+  get('feelingInput').value = 'original';
+  get('feelingInput').input({ target: get('feelingInput') });
   await get('polishBtn').click();
   assert.equal(get('feelingAiStatus').textContent, 'offline');
   assert.equal(get('feelingInput').value, 'original');
   assert(!get('.app-shell').inert);
   assert(!get('polishBtn').disabled);
+  selectPage('projects');
+  get('addProjectBtn').click();
+  get('addRecordBtn').click();
+  let redraws = 0;
+  for (const id of ['recordsBody', 'achievementsList', 'todoList']) {
+    Object.defineProperty(get(id), 'innerHTML', { set() { redraws++; } });
+  }
+  const row = { dataset: { recordIndex: '0' } };
+  get('recordsBody').click({ target: { closest: () => row } });
+  const input = { closest: () => row, dataset: { recordField: 'result' }, value: 'edited' };
+  get('recordsBody').input({ target: { closest: () => input } });
+  await context.flushReportChanges();
+  assert.equal(redraws, 0);
+  assert.equal(report.projects[1].records[0].result, 'edited');
+  await get('projectPolishBtn').click();
+  assert(get('projectsAiStatus').textContent);
+  selectPage('todos');
+  await get('todosPolishBtn').click();
+  assert(get('todosAiStatus').textContent);
+  selectPage('preview');
+  await get('reportPolishBtn').click();
+  assert(get('previewAiStatus').textContent);
+  assert.deepEqual(polished, [
+    ['basic_info', null], ['overview', null], ['feeling', null],
+    ['projects', 1], ['todos', null], ['preview', null],
+  ]);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     subprocess.run(["node", "-e", script], cwd=ROOT, check=True, timeout=15)

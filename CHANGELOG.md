@@ -1,5 +1,12 @@
 # Changelog
 
+## 26.12.12-2
+
+- Set a single OpenAI-compatible API URL, API key and model once for all reports. WeekFlow no longer requires a shared gateway.
+- Polish existing wording in a summary, achievements, reflections, the selected project (including results and timeline), to-dos or a whole report. Blank fields stay blank.
+- Only send the requested text and row numbers. Keep images, paths, names, dates and checkboxes local.
+- Preserve focus in editable rows and refresh the sandboxed preview with local image thumbnails after polishing.
+
 ## 26.12.12
 
 - Moved AI settings from individual reports to Windows Credential Manager. Old reports still open. Saving a report or exporting a backup strips legacy AI settings from the copy.

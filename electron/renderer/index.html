@@ -84,19 +84,20 @@
                     <span>可选</span>
                     <div id="aiConfigStatus" role="status"></div>
                   </div>
-                  <div class="ai-notice">测试连接不会发送周报。点击润色时，周报文字会发往共享网关。</div>
+                  <div class="ai-notice">在本机设置一次接口地址、API Key 和模型名，所有页面都用这套设置。测试连接不会发送周报。</div>
                   <div class="button-row">
                     <button id="configureAiBtn" type="button">设置 AI</button>
                     <button id="testAiBtn" type="button">测试 AI</button>
                   </div>
-                  <div class="ai-inline-status" id="aiInlineStatus" role="status"></div>
+                  <div class="ai-inline-status" id="basicAiStatus" role="status"></div>
                 </div>
                 <div class="summary-field">
                   <div class="field-title-row">
                     <label for="summaryInput">总结</label>
                     <button id="summaryPolishBtn" type="button">AI 润色总结</button>
                   </div>
-                  <textarea id="summaryInput" class="medium-textarea" placeholder="写下本周的重点，也可以让 AI 根据周报生成总结。"></textarea>
+                  <textarea id="summaryInput" class="medium-textarea" placeholder="写下本周的重点，再让 AI 润色已有文字。"></textarea>
+                  <div class="ai-notice">点击润色时，待润色的文字会发送到你设置的 AI 接口。</div>
                 </div>
               </div>
             </section>
@@ -105,9 +106,11 @@
           <section class="page" id="page-results">
             <div class="results-feeling-grid">
               <section class="section-block">
-                <div class="section-head">
+                <div class="section-head field-title-row">
                   <h1>本周成果</h1>
+                  <button id="achievementsPolishBtn" type="button">AI 润色本周成果</button>
                 </div>
+                <div class="ai-inline-status" id="resultsAiStatus" role="status"></div>
                 <div class="inline-add">
                   <input id="achievementInput" placeholder="新增一条成果，例如：完成周报工具打包流程" />
                   <button id="addAchievementBtn">添加</button>
@@ -116,15 +119,12 @@
               </section>
 
               <section class="section-block">
-                <div class="section-head">
+                <div class="section-head field-title-row">
                   <h1>本周感受</h1>
-                </div>
-                <textarea id="feelingInput" class="tall-textarea" placeholder="例如：本周最大的阻塞是什么、下一步需要怎样推进。"></textarea>
-                <div class="button-row">
                   <button id="polishBtn" type="button">AI 润色本周感受</button>
                 </div>
-                <div class="ai-notice">润色时，周报文字会发往共享网关。</div>
                 <div class="ai-inline-status" id="feelingAiStatus" role="status"></div>
+                <textarea id="feelingInput" class="tall-textarea" placeholder="例如：本周最大的阻塞是什么、下一步需要怎样推进。"></textarea>
               </section>
             </div>
           </section>
@@ -146,8 +146,9 @@
 
               <section class="project-main">
                 <div class="project-main-head">
-                  <div>
+                  <div class="field-title-row">
                     <h1>项目进展</h1>
+                    <button id="projectPolishBtn" type="button" title="润色当前项目的进展、下一步、结果说明和时间流水">AI 润色当前项目</button>
                   </div>
                   <nav class="project-mode-tabs" id="projectModeTabs" aria-label="项目子页面">
                     <button data-project-mode="overview" class="active">查看项目</button>
@@ -155,6 +156,7 @@
                     <button data-project-mode="result">记录结果</button>
                     <button data-project-mode="timeline">时间流水</button>
                   </nav>
+                  <div class="ai-inline-status" id="projectsAiStatus" role="status"></div>
                 </div>
 
                 <div class="project-pane active" id="projectOverview"></div>
@@ -237,9 +239,11 @@
 
           <section class="page" id="page-todos">
             <section class="section-block narrow-section">
-              <div class="section-head">
+              <div class="section-head field-title-row">
                 <h1>待跟进事项</h1>
+                <button id="todosPolishBtn" type="button">AI 润色待跟进事项</button>
               </div>
+              <div class="ai-inline-status" id="todosAiStatus" role="status"></div>
               <div class="inline-add">
                 <input id="todoInput" placeholder="新增待跟进事项" />
                 <button id="addTodoBtn">添加</button>
@@ -262,9 +266,11 @@
                 <textarea id="markdownOutput" readonly></textarea>
               </section>
               <section class="section-block rendered-preview">
-                <div class="section-head">
+                <div class="section-head field-title-row">
                   <h1>渲染预览</h1>
+                  <button id="reportPolishBtn" type="button">AI 润色整篇周报</button>
                 </div>
+                <div class="ai-inline-status" id="previewAiStatus" role="status"></div>
                 <iframe id="previewFrame" title="周报预览" sandbox></iframe>
               </section>
             </div>

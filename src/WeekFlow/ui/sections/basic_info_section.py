@@ -19,7 +19,7 @@ class BasicInfoSection(QWidget):
         self.summary_edit = QTextEdit()
         self.report_id_edit.setPlaceholderText("例如 第08周")
         self.topic_edit.setPlaceholderText("例如 社区活动筹备与资料整理")
-        self.summary_edit.setPlaceholderText("写一句话总结，或点顶部的“AI 润色”根据全文生成。")
+        self.summary_edit.setPlaceholderText("先写一句总结，再点顶部的“AI 润色”调整措辞。")
         self.summary_edit.setMinimumHeight(96)
         self.summary_edit.setMaximumHeight(112)
 

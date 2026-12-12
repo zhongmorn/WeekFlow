@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
+    QLabel,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
@@ -180,6 +181,10 @@ def test_native_ai_settings_and_connection_test_do_not_modify_report(tmp_path: P
     original = window.controller.report.to_dict()
     section = window.ai_config_section
     assert not section.findChildren(QLineEdit)
+    hints = " ".join(label.text() for label in section.findChildren(QLabel))
+    assert all(field in hints for field in ("兼容接口地址", "API Key", "模型名"))
+    assert "只发送所选范围的文字" in hints
+    assert "测试连接不会发送周报" in hints
     assert section.status_label.text() == "未设置"
     assert not section.test_button.isEnabled()
 
@@ -205,18 +210,60 @@ def test_native_ai_settings_and_connection_test_do_not_modify_report(tmp_path: P
 
 def test_ai_setup_and_test_errors_are_shown_inline(tmp_path: Path, monkeypatch):
     def fail(*args):
-        raise AIConfigError("无法连接到共享网关")
+        raise AIConfigError("无法连接到 AI 接口")
 
     monkeypatch.setattr(ai_config_section, "ai_status", lambda: {"configured": True, "message": "已设置"})
     monkeypatch.setattr(ai_config_section, "configure_ai", fail)
     window = _build_window(tmp_path)
     section = window.ai_config_section
     section.configure_button.click()
-    assert section.status_label.text() == "无法连接到共享网关"
+    assert section.status_label.text() == "无法连接到 AI 接口"
     section.set_status_message("")
     monkeypatch.setattr(window.ai_service, "test_connection", fail)
     section.test_button.click()
-    assert section.status_label.text() == "无法连接到共享网关"
+    assert section.status_label.text() == "无法连接到 AI 接口"
+    window.close()
+
+
+def test_polish_button_uses_the_visible_scope_and_selected_project(tmp_path: Path, monkeypatch):
+    window = _build_window(tmp_path)
+    window.projects_section._add_project()
+    window.basic_info_section.summary_edit.setPlainText("本周完成演示。")
+    window.feeling_section.text_edit.setPlainText("准备得很充分。")
+    report = window.controller.report
+    report.achievements = ["整理了演示材料。"]
+    window.reload_from_controller()
+    before = report.to_dict()
+    calls = []
+    messages = []
+
+    def polish(current_report, section_key, project_index):
+        calls.append((current_report, section_key, project_index))
+        if section_key == "results":
+            current_report.achievements = ["已整理演示材料。"]
+            current_report.feeling = "这次准备充分。"
+
+    monkeypatch.setattr(window.ai_service, "polish_current_section", polish)
+    monkeypatch.setattr(QMessageBox, "information", lambda _window, _title, message: messages.append(message))
+    button = window.findChild(QPushButton, "PolishCurrentPageButton")
+    scopes = [
+        ("basic_info", None, "一句话总结"),
+        ("results", None, "本周成果和感受"),
+        ("projects", 1, "所选项目的进展、计划、结果说明和流水文字"),
+        ("todos", None, "待跟进事项"),
+        ("preview", None, "整篇周报"),
+    ]
+    for index, (key, project_index, scope) in enumerate(scopes):
+        window._set_section(index)
+        assert scope in button.toolTip()
+        button.click()
+        assert calls[-1] == (report, key, project_index)
+        assert scope in messages[-1]
+
+    assert len(calls) == len(scopes)
+    assert window.overview_section.results_list.item(0).text() == "已整理演示材料。"
+    assert window.feeling_section.text_edit.toPlainText() == "这次准备充分。"
+    assert report.to_dict() == {**before, "achievements": ["已整理演示材料。"], "feeling": "这次准备充分。"}
     window.close()
 
 

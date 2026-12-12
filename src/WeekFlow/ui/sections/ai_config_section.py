@@ -21,7 +21,10 @@ class AIConfigSection(QWidget):
         self.test_button = QPushButton("测试连接")
         self.test_button.clicked.connect(self.test_requested.emit)
 
-        helper = QLabel("测试连接不会发送周报。使用 AI 润色时，周报文字会发送到共享 AI 网关。")
+        helper = QLabel(
+            "填写 OpenAI 兼容接口地址、API Key 和模型名。密钥不会写入周报。\n"
+            "测试连接不会发送周报。润色时只发送所选范围的文字，在预览页可以润色全文。"
+        )
         helper.setProperty("role", "muted")
         helper.setWordWrap(True)
 

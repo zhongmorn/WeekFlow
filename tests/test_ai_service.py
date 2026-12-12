@@ -11,147 +11,213 @@ from WeekFlow.services.ai_config import AIConfig, DEFAULT_SYSTEM_PROMPT
 
 
 @pytest.fixture
-def gateway(monkeypatch):
-    config = AIConfig(base_url="https://gateway.test/openai_passthrough/v1", api_key="test-key")
+def client(monkeypatch):
+    config = AIConfig(base_url="https://api.example.test/v1", api_key="fixture-key", model="fixture-model")
     monkeypatch.setattr(ai, "load_ai_config", lambda: config)
     chat = Mock(return_value="连接成功")
     monkeypatch.setattr(ai, "chat", chat)
     return chat
 
 
-def test_ai_service_requires_backend_configuration(monkeypatch, gateway):
+def _sample_report():
+    return WeeklyReport(
+        report_id="2601",
+        topic="内部标题",
+        one_line_summary="原总结",
+        achievements=["原成果", "", "原说明"],
+        projects=[
+            ProjectItem(name="项目 A", summary="原进展", issue="原结果", next_step="原计划"),
+            ProjectItem(name="未填写的项目"),
+            ProjectItem(
+                name="项目 B",
+                summary="原进展 B",
+                result_images=["figs/private.png"],
+                records=[
+                    RecordItem(name="日志标题", date="2026-12-11", time="08:59", change="原变化", result="原结果 B"),
+                    RecordItem(name="未填写的记录"),
+                    RecordItem(change="原修改"),
+                ],
+            ),
+        ],
+        todos=[TodoItem(done=True, text="原待办"), TodoItem(text="  "), TodoItem(text="原待办 B")],
+        feeling="原感受",
+    )
+
+
+def _payload(prefix):
+    return {
+        "one_line_summary": f"{prefix}总结",
+        "achievements": [f"{prefix}成果", "", f"{prefix}说明"],
+        "projects": [
+            {"id": 0, "summary": f"{prefix}进展", "issue": f"{prefix}结果", "next_step": f"{prefix}计划"},
+            {
+                "id": 2,
+                "summary": f"{prefix}进展 B",
+                "records": [
+                    {"id": 0, "change": f"{prefix}变化", "result": f"{prefix}结果 B"},
+                    {"id": 2, "change": f"{prefix}修改"},
+                ],
+            },
+        ],
+        "todos": [{"id": 0, "text": f"{prefix}待办"}, {"id": 2, "text": f"{prefix}待办 B"}],
+        "feeling": f"{prefix}感受",
+    }
+
+
+def _sent_payload(client):
+    client.assert_called_once()
+    config, messages = client.call_args.args
+    assert config.api_key == "fixture-key"
+    assert config.model == "fixture-model"
+    assert len(messages) == 2
+    assert messages[0] == {"role": "system", "content": DEFAULT_SYSTEM_PROMPT}
+    assert messages[1]["role"] == "user"
+    assert "fixture-key" not in str(messages)
+    prompt, body = messages[1]["content"].split("输入 JSON：\n", maxsplit=1)
+    assert "润色" in prompt
+    assert "分成" not in prompt
+    assert "提炼" not in prompt
+    assert "Markdown" not in prompt
+    return json.loads(body)
+
+
+def test_ai_service_requires_backend_configuration(monkeypatch, client):
     def missing_config():
-        raise AIConfigError("请先配置 AI 网关。")
+        raise AIConfigError("请先配置 AI 接口。")
 
     monkeypatch.setattr(ai, "load_ai_config", missing_config)
-    with pytest.raises(AIConfigError, match="AI 网关"):
+    with pytest.raises(AIConfigError, match="AI 接口"):
         AIService().test_connection(WeeklyReport())
 
-    gateway.assert_not_called()
+    client.assert_not_called()
 
 
-def test_connection_does_not_send_report_or_echo_raw_response(gateway):
-    report = WeeklyReport(topic="客户的私密资料")
-    gateway.return_value = "连接成功！其他不应显示的内容"
+def test_connection_does_not_send_report_or_echo_raw_response(client):
+    report = _sample_report()
+    client.return_value = "连接成功！其他不应显示的内容"
 
     assert AIService().test_connection(report) == "连接成功"
 
-    config, messages = gateway.call_args.args
-    assert config.api_key == "test-key"
+    _, messages = client.call_args.args
     assert report.topic not in str(messages)
-    assert "test-key" not in str(messages)
+    assert report.one_line_summary not in str(messages)
+    assert "fixture-key" not in str(messages)
 
 
-def test_unexpected_test_response_does_not_mark_gateway_ready(gateway):
-    gateway.return_value = "无法连接，敏感信息"
+def test_unexpected_test_response_does_not_mark_client_ready(client):
+    client.return_value = "无法连接，敏感信息"
     with pytest.raises(AIConfigError) as error:
         AIService().test_connection(WeeklyReport())
     assert "敏感信息" not in str(error.value)
 
 
-def test_ai_service_summarizes_basic_info_from_full_report(gateway):
-    report = WeeklyReport(
-        topic="社区活动筹备",
-        achievements=["完成了志愿者分工表", "整理了活动物资清单"],
-        projects=[ProjectItem(name="项目 A", summary="完善报名说明", next_step="继续确认现场安排")],
-    )
-    gateway.return_value = ' \ufeff```JSON\n{"one_line_summary": " 集中整理了活动安排与资料信息。 "}\n```\n'
+@pytest.mark.parametrize(
+    "section, fields",
+    [
+        ("basic_info", ["one_line_summary"]),
+        ("overview", ["achievements"]),
+        ("feeling", ["feeling"]),
+        ("results", ["achievements", "feeling"]),
+    ],
+)
+def test_each_section_only_polishes_existing_text_in_selected_fields(client, section, fields):
+    report = _sample_report()
+    expected = deepcopy(report)
+    changes = {field: _payload("新")[field] for field in fields}
+    for field, value in changes.items():
+        setattr(expected, field, value)
+    client.return_value = json.dumps(changes)
 
-    polished = AIService().polish_current_section(report, section_key="basic_info")
+    assert AIService().polish_current_section(report, section) is report
 
-    assert polished is report
-    assert polished.one_line_summary == "集中整理了活动安排与资料信息。"
-    messages = gateway.call_args.args[1]
-    assert messages[0] == {"role": "system", "content": DEFAULT_SYSTEM_PROMPT}
-    prompt_text = messages[1]["content"]
-    assert "当前 Markdown" in prompt_text
-    assert "精炼成一句总结" in prompt_text
-    assert "## 项目进展" in prompt_text
-    assert "项目 A" in prompt_text
-    assert "完成了志愿者分工表" in prompt_text
-
-
-def test_ai_service_polishes_feeling_as_segmented_emotional_reflection(gateway):
-    report = WeeklyReport(feeling="这周推进很累，但把关键问题理顺了。")
-    gateway.return_value = json.dumps({"feeling": "这周推进并不轻松，但关键问题终于被理顺。\n\n接下来更需要稳住节奏。"})
-
-    polished = AIService().polish_current_section(report, section_key="feeling")
-
-    assert "\n\n" in polished.feeling
-    prompt_text = gateway.call_args.args[1][1]["content"]
-    assert "偏向复盘和情绪表达" in prompt_text
-    assert "分成 2-3 段" in prompt_text
+    assert _sent_payload(client) == {field: _payload("原")[field] for field in fields}
+    assert report == expected
 
 
-def test_short_preamble_and_fenced_json_with_multiline_summary(gateway):
-    report = WeeklyReport(topic="整理资料")
-    gateway.return_value = '总结如下：\n```json\n{"one_line_summary":"整理资料，\\n完成归档。"}\n```'
-    AIService().polish_current_section(report, "basic_info")
-    assert report.one_line_summary == "整理资料， 完成归档。"
+def test_fenced_json_for_summary_uses_only_original_summary(client):
+    report = _sample_report()
+    client.return_value = ' \ufeff```JSON\n{"one_line_summary": " 新总结 "}\n```\n'
+
+    AIService().polish_current_section(report, section_key="basic_info")
+
+    assert report.one_line_summary == "新总结"
+    assert _sent_payload(client) == {"one_line_summary": "原总结"}
 
 
-def test_ai_service_polishes_weekly_results(gateway):
-    report = WeeklyReport(achievements=["旧成果", "", "旧说明"])
-    gateway.return_value = json.dumps({"achievements": ["新成果", "", "新说明"]})
+def test_results_can_polish_only_feeling_and_keep_user_paragraphs(client):
+    report = WeeklyReport(feeling="原感受\n\n原思考", achievements=["", " "])
+    client.return_value = '润色如下：\n```json\n{"feeling":"新感受\\n\\n新思考"}\n```'
 
-    AIService().polish_current_section(report, section_key="overview")
+    AIService().polish_current_section(report, "results")
 
-    assert report.achievements == ["新成果", "", "新说明"]
+    assert report.feeling == "新感受\n\n新思考"
+    assert report.achievements == ["", " "]
+    assert _sent_payload(client) == {"feeling": "原感受\n\n原思考"}
 
 
-def test_ai_keeps_empty_todo_placeholders_and_status(gateway):
-    report = WeeklyReport(todos=[TodoItem(done=True, text="旧待办"), TodoItem(text="  ")])
-    gateway.return_value = json.dumps({"todos": [{"id": 0, "text": "新待办"}, {"id": 1, "text": ""}]})
+def test_ai_keeps_empty_todo_placeholders_and_status(client):
+    report = _sample_report()
+    client.return_value = json.dumps({"todos": _payload("新")["todos"]})
 
     AIService().polish_current_section(report, "todos")
 
-    assert report.todos == [TodoItem(done=True, text="新待办"), TodoItem(text="  ")]
+    assert report.todos == [TodoItem(done=True, text="新待办"), TodoItem(text="  "), TodoItem(text="新待办 B")]
+    assert _sent_payload(client) == {"todos": _payload("原")["todos"]}
 
 
-@pytest.mark.parametrize(
-    "section, result",
-    [
-        ("overview", {"achievements": ["新增成果"]}),
-        ("projects", {"summary": "新增内容", "next_step": ""}),
-        ("todos", {"todos": [{"id": 0, "text": "新增待办"}]}),
-    ],
-)
-def test_empty_placeholders_cannot_be_filled_by_polishing(gateway, section, result):
-    report = WeeklyReport(projects=[ProjectItem()], achievements=[""], todos=[TodoItem()])
+def test_ai_service_polishes_current_project_and_records_only(client):
+    report = _sample_report()
+    expected = deepcopy(report)
+    expected.projects[2].summary = "新进展 B"
+    expected.projects[2].records[0].change = "新变化"
+    expected.projects[2].records[0].result = "新结果 B"
+    expected.projects[2].records[2].change = "新修改"
+    client.return_value = json.dumps({"projects": [_payload("新")["projects"][1]]})
+
+    AIService().polish_current_section(report, section_key="projects", project_index=2)
+
+    assert report == expected
+    assert _sent_payload(client) == {"projects": [_payload("原")["projects"][1]]}
+
+
+def test_only_record_text_is_enough_to_polish_a_project(client):
+    report = WeeklyReport(projects=[ProjectItem(records=[RecordItem(result="原结果")])])
+    payload = {"projects": [{"id": 0, "records": [{"id": 0, "result": "原结果"}]}]}
+    client.return_value = json.dumps({"projects": [{"id": 0, "records": [{"id": 0, "result": "新结果"}]}]})
+    AIService().polish_current_section(report, "projects", 0)
+    assert _sent_payload(client) == payload
+    assert report.projects[0].records[0].result == "新结果"
+
+
+@pytest.mark.parametrize("section", ["basic_info", "feeling", "overview", "results", "projects", "todos", "preview"])
+def test_empty_sections_do_not_generate_text_or_request_configuration(client, monkeypatch, section):
+    report = WeeklyReport(
+        topic="有效标题",
+        one_line_summary="  ",
+        projects=[ProjectItem(name="项目 A", records=[RecordItem(name="日志标题")], result_images=["figs/a.png"])],
+        achievements=["", "\t"],
+        todos=[TodoItem(done=True)],
+        feeling="\n",
+    )
+    if section not in ("preview", "projects"):
+        report.projects[0].summary = "其他段落也不应发送"
     before = deepcopy(report)
-    gateway.return_value = json.dumps(result)
+    config = Mock(side_effect=AssertionError("不应读取接口配置"))
+    monkeypatch.setattr(ai, "load_ai_config", config)
 
-    with pytest.raises(AIConfigError):
+    with pytest.raises(AIConfigError, match="润色"):
         AIService().polish_current_section(report, section, project_index=0)
 
     assert report == before
+    config.assert_not_called()
+    client.assert_not_called()
 
 
-def test_ai_service_keeps_project_result_details_when_polishing(gateway):
-    report = WeeklyReport(
-        projects=[
-            ProjectItem(
-                name="项目 A",
-                summary="原文",
-                issue="已有成果",
-                next_step="计划",
-                result_images=["figs/result-001.png"],
-                records=[RecordItem(name="进展记录")],
-            ),
-            ProjectItem(name="项目 B"),
-        ]
-    )
-    gateway.return_value = json.dumps({"summary": "新内容", "next_step": "新计划"})
-
-    AIService().polish_current_section(report, section_key="projects", project_index=0)
-
-    assert report.projects[0].name == "项目 A"
-    assert report.projects[0].summary == "新内容"
-    assert report.projects[0].next_step == "新计划"
-    assert report.projects[0].issue == "已有成果"
-    assert report.projects[0].result_images == ["figs/result-001.png"]
-    assert report.projects[0].records[0].name == "进展记录"
-    assert report.projects[1] == ProjectItem(name="项目 B")
+@pytest.mark.parametrize("index", [None, -1, 3, True])
+def test_invalid_project_selection_does_not_request_ai(client, index):
+    with pytest.raises(AIConfigError):
+        AIService().polish_current_section(_sample_report(), "projects", index)
+    client.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -172,9 +238,9 @@ def test_ai_service_keeps_project_result_details_when_polishing(gateway):
         '{"feeling": "\\ud800"}',
     ],
 )
-def test_malformed_reply_never_overwrites_or_leaks_content(gateway, response):
+def test_malformed_reply_never_overwrites_or_leaks_content(client, response):
     report = WeeklyReport(feeling="私密原文")
-    gateway.return_value = response
+    client.return_value = response
 
     with pytest.raises(AIConfigError) as error:
         AIService().polish_current_section(report, "feeling")
@@ -189,68 +255,46 @@ def test_malformed_reply_never_overwrites_or_leaks_content(gateway, response):
     [
         ("basic_info", {"one_line_summary": None}),
         ("basic_info", {"one_line_summary": ""}),
-        ("projects", {"summary": "新摘要", "next_step": 42}),
         ("overview", {"achievements": []}),
-        ("overview", {"achievements": ["新成果", "新增成果"]}),
+        ("overview", {"achievements": ["新成果", "", "新说明", "新增成果"]}),
+        ("overview", {"achievements": ["新成果", "填充空白", "新说明"]}),
         ("overview", {"achievements": "字符串"}),
+        ("results", {"achievements": ["新成果", "", "新说明"], "feeling": ""}),
         ("todos", {"todos": [{"id": 0, "text": "只返回一条"}]}),
-        ("todos", {"todos": [{"id": 1, "text": "第二条"}, {"id": 0, "text": "第一条"}]}),
-        ("todos", {"todos": [{"id": 0, "text": ""}, {"id": 1, "text": "第二条"}]}),
+        ("todos", {"todos": [{"id": 2, "text": "第二条"}, {"id": 0, "text": "第一条"}]}),
+        ("todos", {"todos": [{"id": 0, "text": ""}, {"id": 2, "text": "第二条"}]}),
     ],
 )
-def test_invalid_section_reply_keeps_report(gateway, section, response):
+def test_invalid_section_reply_keeps_report(client, section, response):
     report = _sample_report()
     before = deepcopy(report)
-    gateway.return_value = json.dumps(response)
+    client.return_value = json.dumps(response)
 
     with pytest.raises(AIConfigError):
-        AIService().polish_current_section(report, section, project_index=0)
+        AIService().polish_current_section(report, section)
 
     assert report == before
 
 
-def _sample_report():
-    return WeeklyReport(
-        one_line_summary="原总结",
-        achievements=["原成果"],
-        projects=[
-            ProjectItem(name="项目 A", summary="原进展", issue="原结果", next_step="原计划"),
-            ProjectItem(name="项目 B", summary="原进展 B"),
-        ],
-        todos=[TodoItem(done=True, text="原待办"), TodoItem(done=False, text="原待办 B")],
-        feeling="原感受",
-    )
-
-
-def _polished_payload():
-    return {
-        "one_line_summary": "新总结",
-        "achievements": ["新成果"],
-        "projects": [
-            {"id": 0, "name": "项目 A", "summary": "新进展", "next_step": "新计划"},
-            {"id": 1, "name": "项目 B", "summary": "新进展 B", "next_step": ""},
-        ],
-        "todos": [{"id": 0, "text": "新待办"}, {"id": 1, "text": "新待办 B"}],
-        "feeling": "新感受",
-    }
-
-
-def test_polish_report_keeps_todo_status_and_untouched_project_data(gateway):
+def test_polish_report_keeps_status_names_dates_paths_and_placeholders(client):
     report = _sample_report()
-    gateway.return_value = json.dumps(_polished_payload())
+    client.return_value = json.dumps(_payload("新"))
 
     AIService().polish_current_section(report, "preview")
 
-    assert report.one_line_summary == "新总结"
-    assert report.feeling == "新感受"
-    assert report.achievements == ["新成果"]
-    assert report.projects[0] == ProjectItem(name="项目 A", summary="新进展", issue="原结果", next_step="新计划")
-    assert report.projects[1] == ProjectItem(name="项目 B", summary="新进展 B")
-    assert report.todos == [TodoItem(done=True, text="新待办"), TodoItem(done=False, text="新待办 B")]
-    gateway.assert_called_once()
-    prompt = gateway.call_args.args[1][1]["content"]
-    assert '"id": 0' in prompt
-    assert '"id": 1' in prompt
+    assert _sent_payload(client) == _payload("原")
+    expected = _sample_report()
+    expected.one_line_summary = "新总结"
+    expected.feeling = "新感受"
+    expected.achievements = ["新成果", "", "新说明"]
+    expected.projects[0] = ProjectItem(name="项目 A", summary="新进展", issue="新结果", next_step="新计划")
+    expected.projects[2].summary = "新进展 B"
+    expected.projects[2].records[0].change = "新变化"
+    expected.projects[2].records[0].result = "新结果 B"
+    expected.projects[2].records[2].change = "新修改"
+    expected.todos[0].text = "新待办"
+    expected.todos[2].text = "新待办 B"
+    assert report == expected
 
 
 @pytest.mark.parametrize(
@@ -260,6 +304,9 @@ def test_polish_report_keeps_todo_status_and_untouched_project_data(gateway):
         lambda body: body["projects"].reverse(),
         lambda body: body["projects"][1].update(name="其他项目"),
         lambda body: body["projects"][1].update(next_step="凭空补充"),
+        lambda body: body["projects"][1]["records"].reverse(),
+        lambda body: body["projects"][1]["records"][0].update(date="今天"),
+        lambda body: body["projects"][1]["records"][1].update(change=None),
         lambda body: body["todos"][1].update(id=0),
         lambda body: body["todos"][1].update(id=True),
         lambda body: body["todos"][1].update(text=None),
@@ -267,12 +314,12 @@ def test_polish_report_keeps_todo_status_and_untouched_project_data(gateway):
         lambda body: body.update(feeling=" "),
     ],
 )
-def test_polish_report_validates_every_field_before_updating(gateway, mutate):
+def test_polish_report_validates_every_field_before_updating(client, mutate):
     report = _sample_report()
     before = deepcopy(report)
-    payload = _polished_payload()
+    payload = _payload("新")
     mutate(payload)
-    gateway.return_value = json.dumps(payload)
+    client.return_value = json.dumps(payload)
 
     with pytest.raises(AIConfigError):
         AIService().polish_report(report)

@@ -162,8 +162,8 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
-function setStatus(message, isError = false) {
-  const activeId = currentSection === 'results' ? 'feelingAiStatus' : 'aiInlineStatus';
+function setStatus(message, isError = false, section = currentSection) {
+  const activeId = `${section}AiStatus`;
   document.querySelectorAll('.ai-inline-status').forEach((node) => {
     node.textContent = node.id === activeId ? message : '';
     node.classList.toggle('error', isError);
@@ -175,19 +175,24 @@ async function bridge(type, payload = {}, options = {}) {
   const result = await api.command(type, payload);
   if (!result.ok) {
     const message = result.error?.message || '操作失败';
-    setStatus(message, true);
+    if (!aiBusy) setStatus(message, true);
     throw new Error(message);
   }
   // A new edit creates a new report object while the previous sync is still running.
   if (type === 'replaceReport' && payload.report !== report()) return state;
   state = result.state;
   libraryReports = state.available_reports || [];
-  if (!aiBusy || type !== 'replaceReport') setStatus(state.ai_test_message || '');
+  if (!aiBusy && type !== 'replaceReport') setStatus('');
   normalizeSelection();
   if (type === 'createReport' || type === 'openReport' || options.openEditor) {
     editorOpen = true;
   }
-  if (editorOpen) {
+  if (editorOpen && type === 'replaceReport') {
+    // Rebuilding the lists would discard the focused input and its caret.
+    renderChrome(report());
+    if (currentSection === 'projects') renderProjectList(report().projects);
+    if (currentSection === 'preview') renderPreview(report());
+  } else if (editorOpen) {
     render();
   } else {
     renderStartScreen();
@@ -241,6 +246,7 @@ function renderReportLibrary() {
 }
 
 function updateReport(mutator, shouldRender = true) {
+  setStatus('');
   const nextReport = clone(report());
   mutator(nextReport);
   state = {
@@ -383,6 +389,7 @@ function renderProjectList(projects) {
       selectedProjectIndex = Number(row.dataset.projectIndex);
       selectedImageIndex = -1;
       selectedRecordIndex = -1;
+      setStatus('');
       render();
     });
   });
@@ -514,9 +521,14 @@ function renderTodos(currentReport) {
 }
 
 function renderPreview(currentReport) {
+  if (currentSection !== 'preview') return;
   setValue('previewThemeInput', currentReport.preview_theme || 'report');
   $('markdownOutput').value = state.markdown || '';
-  $('previewFrame').srcdoc = state.preview_html || renderLocalHtml(state.markdown || '');
+  // Chromium can leave an opaque, sandboxed frame blank after hiding its tab.
+  const frame = $('previewFrame');
+  const next = frame.cloneNode(false);
+  next.srcdoc = state.preview_html || renderLocalHtml(state.markdown || '');
+  frame.replaceWith(next);
 }
 
 function setValue(id, value) {
@@ -524,20 +536,6 @@ function setValue(id, value) {
   if (!node) return;
   const nextValue = value ?? '';
   if (node.value !== nextValue) node.value = nextValue;
-}
-
-function sectionPayload() {
-  const sectionMap = {
-    basic: 'basic_info',
-    results: 'overview',
-    projects: 'projects',
-    todos: 'todos',
-    preview: 'preview',
-  };
-  return {
-    section_key: sectionMap[currentSection] || 'preview',
-    project_index: currentSection === 'projects' ? selectedProjectIndex : null,
-  };
 }
 
 function bindInputs() {
@@ -578,8 +576,9 @@ async function openReportFromDialog() {
 
 async function runAiAction(button, progressMessage, command, payload, successMessage) {
   if (aiBusy || button.disabled) return;
+  const section = payload?.section_key === 'feeling' ? 'feeling' : currentSection;
   if (command !== 'configureAi' && !state?.ai_status?.configured) {
-    setStatus('请先在「基本信息」中点击「设置 AI」。', true);
+    setStatus('请先在「基本信息」中点击「设置 AI」。', true, section);
     return;
   }
   const shell = document.querySelector('.app-shell');
@@ -588,12 +587,12 @@ async function runAiAction(button, progressMessage, command, payload, successMes
   shell.inert = true;
   button.disabled = true;
   button.textContent = progressMessage.replace(/^AI 正在/, '');
-  setStatus(progressMessage);
+  setStatus(progressMessage, false, section);
   try {
-    await bridge(command, payload);
-    if (successMessage) setStatus(successMessage);
+    const result = await bridge(command, payload);
+    setStatus(successMessage || result.ai_test_message || '', false, section);
   } catch (error) {
-    setStatus(error?.message || 'AI 操作失败，请检查设置。', true);
+    setStatus(error?.message || 'AI 操作失败，请检查设置。', true, section);
   } finally {
     aiBusy = false;
     shell.inert = false;
@@ -601,6 +600,17 @@ async function runAiAction(button, progressMessage, command, payload, successMes
     button.textContent = originalText;
     button.focus({ preventScroll: true });
   }
+}
+
+function bindPolish(buttonId, sectionKey, label) {
+  const button = $(buttonId);
+  button.addEventListener('click', () => runAiAction(
+    button,
+    `AI 正在润色${label}...`,
+    'polish',
+    { section_key: sectionKey, project_index: sectionKey === 'projects' ? selectedProjectIndex : null },
+    `已润色${label}，请检查后保存。`,
+  ));
 }
 
 function bindActions() {
@@ -661,20 +671,12 @@ function bindActions() {
       if (stem) bridge('saveAsNamed', { stem });
     });
   }
-  $('polishBtn').addEventListener('click', () => runAiAction(
-    $('polishBtn'),
-    'AI 正在润色本周感受...',
-    'polish',
-    { section_key: 'feeling', project_index: null },
-    '已润色本周感受',
-  ));
-  $('summaryPolishBtn').addEventListener('click', () => runAiAction(
-    $('summaryPolishBtn'),
-    'AI 正在润色总结...',
-    'polish',
-    { section_key: 'basic_info', project_index: null },
-    '已润色总结',
-  ));
+  bindPolish('summaryPolishBtn', 'basic_info', '总结');
+  bindPolish('achievementsPolishBtn', 'overview', '本周成果');
+  bindPolish('polishBtn', 'feeling', '本周感受');
+  bindPolish('projectPolishBtn', 'projects', '当前项目');
+  bindPolish('todosPolishBtn', 'todos', '待跟进事项');
+  bindPolish('reportPolishBtn', 'preview', '整篇周报');
   $('configureAiBtn').addEventListener('click', () => runAiAction(
     $('configureAiBtn'),
     '请在设置窗口中操作…',
@@ -688,6 +690,7 @@ function bindActions() {
     '',
   ));
   $('openPreviewBtn').addEventListener('click', async () => {
+    await flushReportChanges();
     if (api.openPreviewWindow) {
       await api.openPreviewWindow(state?.preview_html || '');
     } else {
@@ -741,12 +744,16 @@ function bindActions() {
     });
   });
 
-  $('recordsBody').addEventListener('click', (event) => {
+  function selectRecord(event) {
     const row = event.target.closest('tr[data-record-index]');
     if (!row) return;
     selectedRecordIndex = Number(row.dataset.recordIndex);
-    renderRecords(currentProject() || emptyProject());
-  });
+    $('recordsBody').querySelectorAll('tr[data-record-index]').forEach((item) => {
+      item.classList.toggle('active', item === row);
+    });
+  }
+  $('recordsBody').addEventListener('click', selectRecord);
+  $('recordsBody').addEventListener('focusin', selectRecord);
   $('recordsBody').addEventListener('input', (event) => {
     const input = event.target.closest('input[data-record-field]');
     if (!input) return;

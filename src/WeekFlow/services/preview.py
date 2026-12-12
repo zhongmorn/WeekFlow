@@ -118,7 +118,7 @@ def _wrap_preview_body(body_html: str, mode: str, theme_key: str) -> str:
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src file:; base-uri 'none'; form-action 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src file: data:; base-uri 'none'; form-action 'none'" />
     <style>{preview_css_for(active_theme)}</style>
   </head>
   <body data-theme="{active_theme}">

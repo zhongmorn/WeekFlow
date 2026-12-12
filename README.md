@@ -6,9 +6,9 @@ WeekFlow 是一个本地桌面周报工具。打开软件，选择 `data` 里的
 
 ## 下载安装
 
-下载：[`WeekFlow-V26.12.12.zip`](https://github.com/zhongmorn/WeekFlow/releases/download/latest/WeekFlow-V26.12.12.zip)
+下载：[`WeekFlow-V26.12.12-2.zip`](https://github.com/zhongmorn/WeekFlow/releases/download/latest/WeekFlow-V26.12.12-2.zip)
 
-解压后运行文件夹里的 `WeekFlow-V26.12.12.exe`。不要把 exe 单独拖出来运行，它需要同目录的 `resources`、`locales`、dll 和 `data`。
+解压后运行文件夹里的 `WeekFlow-V26.12.12-2.exe`。不要把 exe 单独拖出来运行，它需要同目录的 `resources`、`locales`、dll 和 `data`。
 
 ## 1. 打开或新建周报
 
@@ -40,21 +40,25 @@ data/
 
 ### 可选的 AI 润色
 
-1. 向管理员获取这台电脑能访问的共享网关地址和 **WeekFlow 专用虚拟密钥**。不要填模型厂商的密钥或网关管理密钥。
-2. 在“基本信息”里点“设置 AI”，填写两项并保存。模型由网关分配。设置保存在当前用户的 Windows 凭据管理器中，所有周报共用。换地址需要重新输入密钥。
-3. 点“测试 AI”。测试只发送一句固定的测试语。连接成功后，点“AI 润色总结”或“AI 润色本周感受”。这两项会发送周报文字和其中的图片路径，不上传图片文件。请核对结果后再保存。
+在“基本信息”里点 **设置 AI**。填一次，所有周报的润色按钮就会共用同一个接口和模型。
+
+1. **接口地址**填服务商提供的 OpenAI 兼容地址，例如 `https://api.example.com/v1`。请将示例域名换成实际地址。
+2. **API Key** 填自己的密钥，无需加 `Bearer`。本机免密服务可留空。
+3. **模型名称**填服务商提供的模型名或接入点 ID。点“保存”，再点“测试 AI”。测试只发送固定测试语。
 
 <p>
-  <img src="https://raw.githubusercontent.com/zhongmorn/WeekFlow/main/docs/screenshots/04-ai-config.png" alt="本机网关设置窗口" width="510">
+  <img src="https://raw.githubusercontent.com/zhongmorn/WeekFlow/main/docs/screenshots/04-ai-config.png" alt="填写接口地址、API Key 和模型名" width="510">
 </p>
 
-共享网关的基础地址以 `/openai_passthrough/v1` 结尾，默认使用 `/chat/completions`。也可以填明确以 `/chat/completions` 或 `/responses` 结尾的完整网关地址。请求失败时不会自动切换接口。管理员也可以成对设置 `WEEKFLOW_GATEWAY_URL` 和 `WEEKFLOW_GATEWAY_KEY` 后重启程序。此时以环境变量为准。
+基础地址默认使用 `/chat/completions`，只填域名时使用 `/v1/chat/completions`。也可以粘贴以 `/chat/completions` 或 `/responses` 结尾的完整地址。远程接口要使用 HTTPS。本机设置保存在 Windows 凭据管理器中。换地址后需要重新输入密钥。
+
+**先写原文，再点润色。** AI 只收到所选范围内已有的文字和必要的行号。总结只润色你写的总结，空白处不会自动补写。结果图片和图片路径不会作为附件发送。请核对结果后再保存。
 
 **从旧版升级**时，请解压到新文件夹，复制原来的 `data` 目录，再重新设置 AI。新版忽略周报中的旧密钥，重新保存和导出备份时会去掉旧 AI 配置。旧文件和以前的备份可能仍含密钥，请勿直接分享。若曾分享含密钥的文件，请在原服务处更换密钥。
 
 ## 3. 写本周成果和感受
 
-在左边逐条添加成果，在右边写下本周感受。点“AI 润色本周感受”只会更新右边的文字。
+在左边逐条添加成果，在右边写下本周感受。两边可以分别润色。
 
 <p>
   <img src="https://raw.githubusercontent.com/zhongmorn/WeekFlow/main/docs/screenshots/02-results.png" alt="成果感受页面" width="900">
@@ -64,13 +68,15 @@ data/
 
 先在左侧选择项目，再切换“查看项目 / 填写进展 / 记录结果 / 时间流水”。结果图片会保存到该周报文件夹的 `figs` 里。
 
+“AI 润色当前项目”会处理所选项目的本周推进、下一步、结果说明和时间流水中的内容与结果。其他项目保持原样。
+
 <p>
   <img src="https://raw.githubusercontent.com/zhongmorn/WeekFlow/main/docs/screenshots/03-projects.png" alt="项目进展页面" width="900">
 </p>
 
 ## 5. 预览周报
 
-“预览”里左边是 Markdown，右边是渲染效果。也可以点顶部“独立预览”打开单独窗口。
+“待跟进”页可以润色事项文字，保留勾选状态。“预览”页左边是 Markdown，右边是渲染效果。点“AI 润色整篇周报”可以一次润色所有板块，保留标题、项目名、日期和图片。也可以点顶部“独立预览”打开单独窗口。
 
 <p>
   <img src="https://raw.githubusercontent.com/zhongmorn/WeekFlow/main/docs/screenshots/05-preview.png" alt="Markdown 与渲染预览" width="900">

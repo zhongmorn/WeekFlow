@@ -1,4 +1,4 @@
-"""Only the two text operations of the shared gateway are available to WeekFlow."""
+"""Use one user-configured, OpenAI-compatible text endpoint for all reports."""
 from __future__ import annotations
 
 import json
@@ -9,41 +9,39 @@ from urllib.parse import urlsplit
 from WeekFlow.services.ai_config import AIConfig, AIConfigError, RESPONSES_PATH
 
 _MAX_RESPONSE = 2 * 1024 * 1024
-_INVALID = "AI 网关没有返回完整的文本，请重试或检查网关设置。"
+_INVALID = "AI 接口没有返回完整的文本，请检查模型和接口设置。"
 _HTTP_HINTS = {
-    400: "请求格式有误，请检查网关的文本接口。",
-    401: "请检查 WeekFlow 专用的网关虚拟密钥。",
-    403: "请确认密钥属于 WeekFlow 且已开通文本模型。",
-    404: "没有找到文本接口，请核对共享网关地址。",
+    400: "请检查模型名称与所填接口是否匹配。",
+    401: "请检查 API Key 是否正确，是否与接口地址匹配。",
+    403: "请确认 API Key 有权使用这个模型。",
+    404: "未找到接口或模型，请核对地址和模型名称。",
     413: "周报内容过长，请缩短后重试。",
     429: "请求过于频繁，请稍后再试。",
-    503: "网关暂不可用，请稍后再试或联系管理员检查项目配置。",
+    503: "AI 服务暂不可用，请稍后重试。",
 }
 
 
 def _post(config: AIConfig, payload: dict) -> dict:
-    # No system proxy, redirect handling, retries or alternative requests. The
-    # gateway assigns the model from the virtual key before forwarding.
+    # A single POST. Do not follow redirects or retry against different hosts.
     url = urlsplit(config.endpoint)
     connection = HTTPSConnection if url.scheme == "https" else HTTPConnection
     client = connection(url.hostname, url.port, timeout=20)
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    if config.api_key:
+        headers["Authorization"] = f"Bearer {config.api_key}"
     try:
         client.request(
             "POST", url.path,
             body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {config.api_key}",
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
+            headers=headers,
         )
         if client.sock is not None:
             client.sock.settimeout(60)
         with client.getresponse() as response:
             if response.status != 200:
                 if 300 <= response.status < 400:
-                    raise AIConfigError("网关要求跳转，已停止请求。请填写最终的共享网关地址。")
-                hint = _HTTP_HINTS.get(response.status, "请检查网关状态后重试。")
+                    raise AIConfigError("接口要求跳转，已停止请求。请填写最终的 API 地址。")
+                hint = _HTTP_HINTS.get(response.status, "请检查接口状态后重试。")
                 raise AIConfigError(f"AI 请求失败（HTTP {response.status}）。{hint}")
             body = response.read(_MAX_RESPONSE + 1)
         if len(body) > _MAX_RESPONSE:
@@ -52,9 +50,9 @@ def _post(config: AIConfig, payload: dict) -> dict:
     except TimeoutError:
         raise AIConfigError("AI 等待超时，请稍后重试。") from None
     except SSLError:
-        raise AIConfigError("无法验证网关的 HTTPS 连接，请检查地址和证书。") from None
+        raise AIConfigError("无法验证接口的 HTTPS 连接，请检查地址和证书。") from None
     except (OSError, HTTPException):
-        raise AIConfigError("无法连接共享网关，请检查网络和网关地址。") from None
+        raise AIConfigError("无法连接 AI 接口，请检查网络和接口地址。") from None
     except (ValueError, RecursionError):
         raise AIConfigError(_INVALID) from None
     finally:
@@ -108,9 +106,9 @@ def _chat_text(data: dict) -> str:
 
 def chat(config: AIConfig, messages: list[dict[str, str]]) -> str:
     if config.endpoint.endswith(RESPONSES_PATH):
-        text = _response_text(_post(config, {"input": messages, "store": False}))
+        text = _response_text(_post(config, {"model": config.model, "input": messages, "store": False}))
     else:
-        text = _chat_text(_post(config, {"messages": messages, "store": False}))
-    if not text.strip() or config.api_key in text:
+        text = _chat_text(_post(config, {"model": config.model, "messages": messages}))
+    if not text.strip() or (config.api_key and config.api_key in text):
         raise AIConfigError(_INVALID)
     return text.strip()

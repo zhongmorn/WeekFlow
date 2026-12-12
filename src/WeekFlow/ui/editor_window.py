@@ -111,7 +111,7 @@ class EditorWindow(QMainWindow):
             "BasicInfoCombinedPage",
             [
                 ("基本信息", "编号、主题和一句话总结。", self.basic_info_section, 5),
-                ("AI 接入（可选）", "设置只在本机生效，不会写入周报。", self.ai_config_section, 4),
+                ("AI 接入（可选）", "在这台电脑上设置一次，所有周报都能用。", self.ai_config_section, 4),
             ],
             columns=True,
         )
@@ -128,6 +128,7 @@ class EditorWindow(QMainWindow):
             {
                 "key": "basic_info",
                 "label": "基本信息",
+                "ai_scope": "一句话总结",
                 "hint": "维护编号、主题和一句话总结，也可以设置 AI。",
                 "widget": self.basic_info_page,
                 "icon": QStyle.SP_FileDialogDetailedView,
@@ -135,6 +136,8 @@ class EditorWindow(QMainWindow):
             {
                 "key": "overview",
                 "label": "本周成果",
+                "ai_key": "results",
+                "ai_scope": "本周成果和感受",
                 "hint": "成果和本周感受放在同一个页面里。",
                 "widget": self.overview_page,
                 "icon": QStyle.SP_FileDialogContentsView,
@@ -142,6 +145,7 @@ class EditorWindow(QMainWindow):
             {
                 "key": "projects",
                 "label": "项目进展",
+                "ai_scope": "所选项目的进展、计划、结果说明和流水文字",
                 "hint": "先在项目列表选择项目，再分别进入进展填写或结果记录页面。",
                 "widget": self.projects_section,
                 "icon": QStyle.SP_MediaPlay,
@@ -149,6 +153,7 @@ class EditorWindow(QMainWindow):
             {
                 "key": "todos",
                 "label": "待跟进事项",
+                "ai_scope": "待跟进事项的文字",
                 "hint": "维护待跟进清单和顺序，右侧会同步显示更轻的勾选样式。",
                 "widget": self.todos_section,
                 "icon": QStyle.SP_MessageBoxQuestion,
@@ -156,6 +161,7 @@ class EditorWindow(QMainWindow):
             {
                 "key": "preview",
                 "label": "预览",
+                "ai_scope": "整篇周报中可润色的文字",
                 "hint": "左侧是 Markdown 源文，右侧是最终主题预览。",
                 "widget": self.preview_section,
                 "icon": QStyle.SP_FileDialogListView,
@@ -299,11 +305,10 @@ class EditorWindow(QMainWindow):
         save_as_button.setProperty("topAction", True)
         save_as_button.setIcon(self.style().standardIcon(QStyle.SP_FileDialogNewFolder))
 
-        ai_button = QPushButton("AI 润色")
-        ai_button.setObjectName("PolishCurrentPageButton")
-        ai_button.setToolTip("润色时会把周报文字发送到共享 AI 网关。")
-        ai_button.setProperty("topAction", True)
-        ai_button.setIcon(self.style().standardIcon(QStyle.SP_MessageBoxInformation))
+        self.ai_button = QPushButton("AI 润色")
+        self.ai_button.setObjectName("PolishCurrentPageButton")
+        self.ai_button.setProperty("topAction", True)
+        self.ai_button.setIcon(self.style().standardIcon(QStyle.SP_MessageBoxInformation))
 
         preview_button = QPushButton("预览窗口")
         preview_button.setObjectName("OpenPreviewWindowButton")
@@ -312,7 +317,7 @@ class EditorWindow(QMainWindow):
 
         save_button.clicked.connect(self._save_current)
         save_as_button.clicked.connect(self._save_as_new_version)
-        ai_button.clicked.connect(self._run_ai_for_current_section)
+        self.ai_button.clicked.connect(self._run_ai_for_current_section)
         preview_button.clicked.connect(self._open_preview_window)
 
         layout = QHBoxLayout(bar)
@@ -320,7 +325,7 @@ class EditorWindow(QMainWindow):
         layout.setSpacing(6)
         layout.addWidget(save_button)
         layout.addWidget(save_as_button)
-        layout.addWidget(ai_button)
+        layout.addWidget(self.ai_button)
         layout.addWidget(preview_button)
         return bar
 
@@ -341,6 +346,7 @@ class EditorWindow(QMainWindow):
             button.setChecked(idx == index)
 
         section = self.sections[index]
+        self.ai_button.setToolTip(f"只将{section['ai_scope']}发送到你设置的 AI 接口。")
         self.section_title_label.setText("")
         self.section_hint_label.setText("")
         self._sync_current_section_geometry()
@@ -407,7 +413,7 @@ class EditorWindow(QMainWindow):
 
     def _run_ai_for_current_section(self) -> None:
         section = self._current_section()
-        key = str(section["key"])
+        key = str(section.get("ai_key", section["key"]))
         project_index = self.projects_section.current_index if key == "projects" else None
         try:
             self.ai_service.polish_current_section(
@@ -421,7 +427,7 @@ class EditorWindow(QMainWindow):
 
         self.controller.mark_dirty()
         self.reload_from_controller()
-        QMessageBox.information(self, "AI 润色", f"已完成“{section['label']}”的润色。")
+        QMessageBox.information(self, "AI 润色", f"已润色{section['ai_scope']}。")
 
     def _update_status(self) -> None:
         report_id = self.controller.report.report_id
