@@ -83,14 +83,5 @@
       "text": "完成活动室预约确认和基础物资盘点。"
     }
   ],
-  "feeling": "这周最明显的变化是准备工作终于不再零散，很多原本要靠临时记忆处理的事情已经能放进固定清单里，整个人轻松不少。",
-  "ai": {
-    "provider": "volcengine_plan",
-    "config": {
-      "base_url": "https://operator.las.cn-beijing.volces.com/api/v1",
-      "api_key": "",
-      "model": "doubao-seed-2-0-pro-260215",
-      "system_prompt": "你是周报润色助手。请保留事实、数字和结构，只优化措辞，使表达更清晰、专业、简洁。"
-    }
-  }
+  "feeling": "这周最明显的变化是准备工作终于不再零散，很多原本要靠临时记忆处理的事情已经能放进固定清单里，整个人轻松不少。"
 }

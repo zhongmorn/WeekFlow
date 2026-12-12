@@ -47,5 +47,5 @@ def test_readme_stays_user_focused_and_image_based():
     assert "Automatic Release" not in english_text
     assert "Run From Source" not in english_text
     assert "pnpm run electron:pack" not in english_text
-    assert "https://raw.githubusercontent.com/cimorn/WeekFlow/main/docs/screenshots/01-home.png" in readme_text
-    assert "https://raw.githubusercontent.com/cimorn/WeekFlow/main/docs/screenshots/05-preview.png" in readme_text
+    assert "https://raw.githubusercontent.com/zhongmorn/WeekFlow/main/docs/screenshots/01-home.png" in readme_text
+    assert "https://raw.githubusercontent.com/zhongmorn/WeekFlow/main/docs/screenshots/05-preview.png" in readme_text

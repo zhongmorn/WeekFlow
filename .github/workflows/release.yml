@@ -105,17 +105,17 @@ jobs:
         run: |
           ls -la release-assets
           if gh release view "$TAG_NAME" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" release-assets/* --repo "$GH_REPO" --clobber
             gh release edit "$TAG_NAME" --repo "$GH_REPO" --title "$TITLE"
             if [[ "$TAG_NAME" == "latest" ]]; then
               gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$TAG_NAME" -f sha="$GITHUB_SHA" -F force=true
             fi
             gh release view "$TAG_NAME" --repo "$GH_REPO" --json assets --jq '.assets[].name' |
               while read -r asset_name; do
-                if [[ "$asset_name" == WeekFlow-* ]]; then
+                if [[ "$asset_name" == WeekFlow-* && ! -f "release-assets/$asset_name" ]]; then
                   gh release delete-asset "$TAG_NAME" "$asset_name" --repo "$GH_REPO" --yes
                 fi
               done
-            gh release upload "$TAG_NAME" release-assets/* --repo "$GH_REPO" --clobber
           else
             gh release create "$TAG_NAME" release-assets/* --repo "$GH_REPO" --title "$TITLE" --generate-notes --latest
           fi

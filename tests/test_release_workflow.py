@@ -31,6 +31,8 @@ def test_release_workflow_builds_and_publishes_electron_windows_assets():
     assert "dist/WeekFlow.exe" not in workflow_text
     assert "dist/WeekFlow.zip" not in workflow_text
     assert "gh release delete-asset" in workflow_text
+    assert workflow_text.index("gh release upload") < workflow_text.index("gh release delete-asset")
+    assert '! -f "release-assets/$asset_name"' in workflow_text
     assert "--yes" in workflow_text
     assert 'TAG_NAME="latest"' in workflow_text
     assert "PACKAGE_VERSION=" in workflow_text

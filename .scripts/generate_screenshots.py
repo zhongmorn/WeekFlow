@@ -157,28 +157,6 @@ def screenshot_home() -> None:
     save(image, "01-home.png")
 
 
-def screenshot_basic() -> None:
-    image, draw = base_canvas("基本信息")
-    rounded(draw, (40, 130, 1560, 858), fill=COLORS["surface"], outline=COLORS["line"], radius=22, width=2)
-    text(draw, (76, 176), "基本信息", 34, "#123b73", True)
-    text(draw, (76, 224), "标题、AI 接入和总结放在一个页面里。", 20, COLORS["muted"])
-    line(draw, 262, 76, 1524)
-
-    input_box(draw, (76, 338, 730, 392), "标题", "社区活动筹备与资料整理")
-    input_box(draw, (774, 338, 1160, 392), "Model / Endpoint", "qwen3.7-plus")
-    button(draw, (1200, 338, 1350, 392), "测试 AI")
-    text(draw, (1372, 352), "AI 请求成功", 19, COLORS["sky"], True)
-    input_box(draw, (76, 480, 1000, 534), "Base URL", "https://dashscope.aliyuncs.com/compatible-mode/v1")
-    input_box(draw, (1040, 480, 1508, 534), "API Key", "不会出现在预览和导出内容中", "可选")
-
-    textarea(draw, (76, 640, 1508, 812), "总结", [
-        "完成社区活动资料整理和报名协调，活动物资清单已进入最终核对。",
-        "下周重点是现场签到、物资验收和结果沉淀。"
-    ], "AI 润色总结")
-    save(image, "04-basic-ai.png")
-    save(image, "04-ai-config.png")
-
-
 def screenshot_results() -> None:
     image, draw = base_canvas("成果感受")
     rounded(draw, (40, 130, 1560, 858), fill=COLORS["surface"], outline=COLORS["line"], radius=22, width=2)
@@ -290,7 +268,7 @@ def screenshot_preview() -> None:
 
 def main() -> int:
     screenshot_home()
-    screenshot_basic()
+    # The AI page and native settings dialog are captured from the app.
     screenshot_results()
     screenshot_projects()
     screenshot_preview()

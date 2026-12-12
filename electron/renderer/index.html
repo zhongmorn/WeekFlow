@@ -78,31 +78,26 @@
                   <span>标题</span>
                   <input id="topicInput" aria-label="标题" placeholder="例如：社区活动筹备与资料整理" />
                 </label>
-                <div class="ai-optional-title">
-                  <strong>AI 接入</strong>
-                  <span>可选</span>
+                <div class="ai-settings">
+                  <div class="ai-optional-title">
+                    <strong>AI 接入</strong>
+                    <span>可选</span>
+                    <div id="aiConfigStatus" role="status"></div>
+                  </div>
+                  <div class="ai-notice">测试连接不会发送周报。点击润色时，周报文字会发往共享网关。</div>
+                  <div class="button-row">
+                    <button id="configureAiBtn" type="button">设置 AI</button>
+                    <button id="testAiBtn" type="button">测试 AI</button>
+                  </div>
+                  <div class="ai-inline-status" id="aiInlineStatus" role="status"></div>
                 </div>
-                <button id="testAiBtn" class="test-ai-action" type="button">测试 AI</button>
-                <label class="base-url-field">
-                  <span>Base URL</span>
-                  <input id="aiBaseUrlInput" placeholder="https://.../v1" />
-                </label>
-                <label class="key-field">
-                  <span>API Key</span>
-                  <input id="aiKeyInput" type="password" placeholder="不会出现在预览和导出内容中" />
-                </label>
-                <label class="model-field">
-                  <span>Model / Endpoint</span>
-                  <input id="aiModelInput" placeholder="例如：qwen-plus" />
-                </label>
-                <div class="ai-inline-status" id="aiInlineStatus"></div>
-                <label class="summary-field">
+                <div class="summary-field">
                   <div class="field-title-row">
-                    <span>总结</span>
+                    <label for="summaryInput">总结</label>
                     <button id="summaryPolishBtn" type="button">AI 润色总结</button>
                   </div>
-                  <textarea id="summaryInput" class="medium-textarea" placeholder="填写本周最核心的总结；也可以点击右侧按钮交给 AI 生成。"></textarea>
-                </label>
+                  <textarea id="summaryInput" class="medium-textarea" placeholder="写下本周的重点，也可以让 AI 根据周报生成总结。"></textarea>
+                </div>
               </div>
             </section>
           </section>
@@ -128,6 +123,8 @@
                 <div class="button-row">
                   <button id="polishBtn" type="button">AI 润色本周感受</button>
                 </div>
+                <div class="ai-notice">润色时，周报文字会发往共享网关。</div>
+                <div class="ai-inline-status" id="feelingAiStatus" role="status"></div>
               </section>
             </div>
           </section>
@@ -268,7 +265,7 @@
                 <div class="section-head">
                   <h1>渲染预览</h1>
                 </div>
-                <iframe id="previewFrame" title="周报预览"></iframe>
+                <iframe id="previewFrame" title="周报预览" sandbox></iframe>
               </section>
             </div>
           </section>

@@ -79,6 +79,19 @@ def test_preview_section_returns_full_report():
     assert "### Venue setup" in markdown
 
 
+def test_previews_ignore_legacy_ai_settings():
+    payload = _sample_report().to_dict()
+    payload["ai"] = {"config": {"base_url": "https://legacy.example", "api_key": "old-secret"}}
+    report = WeeklyReport.from_dict(payload)
+    for section in ("ai_config", "basic_info", "preview"):
+        for theme in ("report", "spring"):
+            html = build_preview_document(report, section, theme)
+            assert "AI 配置" not in html
+            assert "API Key" not in html
+            assert "legacy.example" not in html
+            assert "old-secret" not in html
+
+
 def test_preview_html_wraps_markdown_with_theme():
     html = render_preview_html("## 本周成果\n\n- Confirm reward shaping gain\n", mode="section", theme_key="spring")
 
@@ -87,6 +100,40 @@ def test_preview_html_wraps_markdown_with_theme():
     assert 'class="preview-shell section-view"' in html
     assert 'data-theme="spring"' in html
     assert "<h2>本周成果</h2>" in html
+
+
+def test_preview_is_static_and_only_uses_local_report_images():
+    report = _sample_report()
+    report.projects[0].result_images.extend([
+        "https://remote.example/asset.png", "//remote.example/share.png", "../private.png",
+    ])
+    report.feeling = (
+        '<meta http-equiv="refresh" content="0;url=https://remote.example">\n'
+        '<script>alert(1)</script>\n\n'
+        '[link](https://remote.example) ![remote](https://remote.example/test.png)'
+    )
+    for theme in ("report", "spring", "pink"):
+        html = build_preview_document(report, "preview", theme_key=theme)
+        assert html.index("Content-Security-Policy") < html.index("<style>")
+        assert "default-src 'none'" in html
+        assert "script-src 'none'" in html
+        assert "style-src 'unsafe-inline'" in html
+        assert "img-src file:" in html
+        assert "<script" not in html
+        assert '<meta http-equiv="refresh"' not in html
+        assert 'href="https:' not in html
+        assert html.count("<img ") == 1
+        assert 'src="figs/result-001.png"' in html
+
+
+def test_static_markdown_preview_keeps_text_formatting_and_tables():
+    html = render_preview_html("**重点** <em>说明</em><BR>下一行\n\n| 名称 |\n| :---: |\n| 测试 |")
+    assert "<strong>重点</strong>" in html
+    assert "<em>说明</em>" in html
+    assert "<br />" in html
+    assert "<table>" in html
+    assert 'style="text-align: center;"' in html
+    assert "测试" in html
 
 
 def test_report_theme_preview_uses_summary_table_result_block_and_timeline():

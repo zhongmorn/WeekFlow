@@ -20,13 +20,4 @@ def build_report_template(report_id: str, cycle: str = "", topic: str = "") -> W
         achievements=[],
         todos=[],
         feeling="",
-        ai={
-            "provider": "openai_compatible",
-            "config": {
-                "base_url": "",
-                "api_key": "",
-                "model": "",
-                "system_prompt": "你是周报润色助手。请保留事实、数字和结构，只优化措辞，使表达更清晰、专业、简洁。",
-            },
-        },
     )

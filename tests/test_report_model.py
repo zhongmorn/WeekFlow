@@ -10,9 +10,7 @@ def test_report_to_dict_contains_expected_top_level_keys():
     assert payload["report_id"] == "2611"
     assert payload["preview_theme"] == "spring"
     assert payload["overview"]["mainlines"] == []
-    assert payload["ai"]["provider"] == "openai_compatible"
-    assert payload["ai"]["config"]["base_url"] == ""
-    assert payload["ai"]["config"]["model"] == ""
+    assert "ai" not in payload
     assert "projects" in payload
     assert "todos" in payload
 
@@ -48,7 +46,7 @@ def test_report_from_legacy_payload_adds_new_defaults():
         "achievements": ["Organized the supply checklist and volunteer arrangement."],
         "todos": [{"done": False, "text": "Continue confirming the final registration count."}],
         "feeling": "The overall pace feels smoother now.",
-        "ai": {"provider": None, "config": {}},
+        "ai": {"provider": None, "config": {"api_key": "old-local-secret"}},
     }
 
     report = WeeklyReport.from_dict(source)
@@ -60,9 +58,8 @@ def test_report_from_legacy_payload_adds_new_defaults():
     assert payload["projects"][0]["name"] == "Venue setup"
     assert payload["projects"][0]["result_images"] == []
     assert payload["todos"][0]["text"] == "Continue confirming the final registration count."
-    assert payload["ai"]["provider"] == "openai_compatible"
-    assert payload["ai"]["config"]["base_url"] == ""
-    assert payload["ai"]["config"]["model"] == ""
+    assert "ai" not in payload
+    assert "old-local-secret" not in repr(report)
 
 
 def test_record_item_round_trips_name_field():

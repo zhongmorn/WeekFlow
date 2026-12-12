@@ -155,6 +155,7 @@ function openPreviewWindow(html) {
       webPreferences: {
         contextIsolation: true,
         nodeIntegration: false,
+        javascript: false,
         sandbox: true,
       },
     });

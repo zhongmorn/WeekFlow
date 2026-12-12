@@ -1,13 +1,3 @@
-const DEFAULT_AI = {
-  provider: 'openai_compatible',
-  config: {
-    base_url: '',
-    api_key: '',
-    model: '',
-    system_prompt: '你是周报润色助手。请保留事实、数字和结构，只优化措辞，让表达更清晰、专业、简洁。',
-  },
-};
-
 let state = null;
 let currentSection = 'basic';
 let projectMode = 'overview';
@@ -15,7 +5,8 @@ let selectedProjectIndex = 0;
 let selectedImageIndex = -1;
 let selectedRecordIndex = -1;
 let renderTimer = null;
-let transientStatus = '';
+let pendingEdit = null;
+let aiBusy = false;
 let libraryReports = [];
 let editorOpen = false;
 
@@ -35,7 +26,6 @@ function emptyReport() {
     achievements: [],
     todos: [],
     feeling: '',
-    ai: clone(DEFAULT_AI),
   };
 }
 
@@ -72,19 +62,10 @@ function createWeekflowApi() {
       } else if (type === 'saveCurrent' || type === 'saveAsNamed') {
         if (payload.stem) localStem = payload.stem;
         localDirty = false;
-      } else if (type === 'listReports') {
-        return { ok: true, state: makeLocalState(localReport, localDirty, '', [], localStem) };
-      } else if (type === 'testAi') {
-        return { ok: true, state: makeLocalState(localReport, localDirty, '浏览器预览模式：请在 Electron 中测试真实 AI。') };
-      } else if (type === 'polish') {
-        if (payload.section_key === 'basic_info') {
-          localReport.one_line_summary = localReport.one_line_summary || '已生成本周核心总结。';
-        } else if (payload.section_key === 'feeling') {
-          localReport.feeling = localReport.feeling || '本周推进节奏更清晰，下一步继续聚焦交付和验证。';
-        }
-        localDirty = true;
+      } else if (['configureAi', 'testAi', 'polish'].includes(type)) {
+        return { ok: false, error: { message: '请在 WeekFlow 桌面应用中使用 AI。' } };
       }
-      return { ok: true, state: makeLocalState(localReport, localDirty, '', [], localStem) };
+      return { ok: true, state: makeLocalState(localReport, localDirty, localStem) };
     },
     async openReportDialog() {
       return null;
@@ -107,7 +88,7 @@ function createWeekflowApi() {
   };
 }
 
-function makeLocalState(localReport, isDirty, aiMessage = '', availableReports = [], currentStem = 'weekly-report') {
+function makeLocalState(localReport, isDirty, currentStem) {
   const markdown = renderLocalMarkdown(localReport);
   return {
     report: clone(localReport),
@@ -119,8 +100,8 @@ function makeLocalState(localReport, isDirty, aiMessage = '', availableReports =
     current_json_path: null,
     current_markdown_path: null,
     current_stem: currentStem || localReport.report_id || 'weekly-report',
-    available_reports: availableReports,
-    ai_test_message: aiMessage,
+    available_reports: [],
+    ai_status: { configured: false, message: '请在 WeekFlow 桌面应用中使用 AI。' },
   };
 }
 
@@ -181,24 +162,27 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
-function setStatus(message) {
-  transientStatus = message;
-  const node = $('statusBar');
-  if (node) node.textContent = message;
-  const inlineNode = $('aiInlineStatus');
-  if (inlineNode) inlineNode.textContent = message || '';
+function setStatus(message, isError = false) {
+  const activeId = currentSection === 'results' ? 'feelingAiStatus' : 'aiInlineStatus';
+  document.querySelectorAll('.ai-inline-status').forEach((node) => {
+    node.textContent = node.id === activeId ? message : '';
+    node.classList.toggle('error', isError);
+  });
 }
 
 async function bridge(type, payload = {}, options = {}) {
+  if (type !== 'replaceReport') await flushReportChanges();
   const result = await api.command(type, payload);
   if (!result.ok) {
     const message = result.error?.message || '操作失败';
-    setStatus(message);
+    setStatus(message, true);
     throw new Error(message);
   }
+  // A new edit creates a new report object while the previous sync is still running.
+  if (type === 'replaceReport' && payload.report !== report()) return state;
   state = result.state;
   libraryReports = state.available_reports || [];
-  transientStatus = state.ai_test_message || '';
+  if (!aiBusy || type !== 'replaceReport') setStatus(state.ai_test_message || '');
   normalizeSelection();
   if (type === 'createReport' || type === 'openReport' || options.openEditor) {
     editorOpen = true;
@@ -266,7 +250,6 @@ function updateReport(mutator, shouldRender = true) {
   };
   normalizeSelection();
   if (shouldRender) render();
-  updateStatusText();
   queueReplaceReport();
 }
 
@@ -279,13 +262,25 @@ function updateCurrentProject(mutator, shouldRender = true) {
 }
 
 function queueReplaceReport() {
+  pendingEdit = { report: report(), request: null };
   window.clearTimeout(renderTimer);
   renderTimer = window.setTimeout(() => {
-    bridge('replaceReport', { report: report() }).catch((error) => {
-      console.error(error);
-      setStatus(error.message);
-    });
+    flushReportChanges().catch((error) => setStatus(error.message, true));
   }, 420);
+}
+
+async function flushReportChanges() {
+  const edit = pendingEdit;
+  if (!edit) return;
+  window.clearTimeout(renderTimer);
+  edit.request ??= bridge('replaceReport', { report: edit.report });
+  try {
+    await edit.request;
+    if (pendingEdit === edit) pendingEdit = null;
+  } catch (error) {
+    edit.request = null;
+    throw error;
+  }
 }
 
 function render() {
@@ -299,7 +294,6 @@ function render() {
   renderProjects(currentReport);
   renderTodos(currentReport);
   renderPreview(currentReport);
-  updateStatusText();
 }
 
 function renderChrome(currentReport) {
@@ -321,15 +315,9 @@ function renderBasic(currentReport) {
   setValue('topicInput', currentReport.topic);
   setValue('summaryInput', currentReport.one_line_summary);
 
-  const ai = currentReport.ai || clone(DEFAULT_AI);
-  const config = ai.config || {};
-  setValue('aiBaseUrlInput', config.base_url);
-  setValue('aiKeyInput', config.api_key);
-  setValue('aiModelInput', config.model);
-  const aiPromptInput = $('aiPromptInput');
-  if (aiPromptInput) {
-    setValue('aiPromptInput', config.system_prompt || DEFAULT_AI.config.system_prompt);
-  }
+  const status = $('aiConfigStatus');
+  status.textContent = state.ai_status?.message || '尚未设置';
+  status.classList.toggle('configured', Boolean(state.ai_status?.configured));
 }
 
 function renderResults(currentReport) {
@@ -531,19 +519,6 @@ function renderPreview(currentReport) {
   $('previewFrame').srcdoc = state.preview_html || renderLocalHtml(state.markdown || '');
 }
 
-function updateStatusText() {
-  const statusNode = $('statusBar');
-  const inlineNode = $('aiInlineStatus');
-  if (inlineNode) {
-    inlineNode.textContent = transientStatus || '';
-  }
-  if (transientStatus) {
-    if (statusNode) statusNode.textContent = transientStatus;
-    return;
-  }
-  if (statusNode) statusNode.textContent = state?.is_dirty ? '有未保存修改' : '已保存';
-}
-
 function setValue(id, value) {
   const node = $(id);
   if (!node) return;
@@ -578,13 +553,6 @@ function bindInputs() {
   $('feelingInput').addEventListener('input', (event) => updateReport((nextReport) => {
     nextReport.feeling = event.target.value;
   }, false));
-  $('aiBaseUrlInput').addEventListener('input', (event) => updateAiConfig('base_url', event.target.value));
-  $('aiKeyInput').addEventListener('input', (event) => updateAiConfig('api_key', event.target.value));
-  $('aiModelInput').addEventListener('input', (event) => updateAiConfig('model', event.target.value));
-  const aiPromptInput = $('aiPromptInput');
-  if (aiPromptInput) {
-    aiPromptInput.addEventListener('input', (event) => updateAiConfig('system_prompt', event.target.value));
-  }
   $('previewThemeInput').addEventListener('change', (event) => updateReport((nextReport) => {
     nextReport.preview_theme = event.target.value;
   }, false));
@@ -603,23 +571,21 @@ function bindInputs() {
   }, false));
 }
 
-function updateAiConfig(key, value) {
-  updateReport((nextReport) => {
-    nextReport.ai = nextReport.ai || clone(DEFAULT_AI);
-    nextReport.ai.provider = 'openai_compatible';
-    nextReport.ai.config = nextReport.ai.config || clone(DEFAULT_AI.config);
-    nextReport.ai.config[key] = value;
-  }, false);
-}
-
 async function openReportFromDialog() {
   const path = await api.openReportDialog();
   if (path) await bridge('openReport', { path });
 }
 
 async function runAiAction(button, progressMessage, command, payload, successMessage) {
-  if (button.disabled) return;
+  if (aiBusy || button.disabled) return;
+  if (command !== 'configureAi' && !state?.ai_status?.configured) {
+    setStatus('请先在「基本信息」中点击「设置 AI」。', true);
+    return;
+  }
+  const shell = document.querySelector('.app-shell');
   const originalText = button.textContent;
+  aiBusy = true;
+  shell.inert = true;
   button.disabled = true;
   button.textContent = progressMessage.replace(/^AI 正在/, '');
   setStatus(progressMessage);
@@ -627,10 +593,13 @@ async function runAiAction(button, progressMessage, command, payload, successMes
     await bridge(command, payload);
     if (successMessage) setStatus(successMessage);
   } catch (error) {
-    setStatus(error?.message || 'AI 操作失败，请检查接口配置。');
+    setStatus(error?.message || 'AI 操作失败，请检查设置。', true);
   } finally {
+    aiBusy = false;
+    shell.inert = false;
     button.disabled = false;
     button.textContent = originalText;
+    button.focus({ preventScroll: true });
   }
 }
 
@@ -640,8 +609,12 @@ function bindActions() {
   $('exportBackupBtn').addEventListener('click', async () => {
     const path = await api.exportBackupDialog();
     if (!path) return;
-    const nextState = await bridge('exportDataBackup', { path });
-    setBackupStatus(`已导出：${nextState.backup_path || path}`);
+    try {
+      const nextState = await bridge('exportDataBackup', { path });
+      setBackupStatus(`已导出：${nextState.backup_path || path}`);
+    } catch (error) {
+      setBackupStatus(error.message);
+    }
   });
   $('reportLibrary').addEventListener('click', async (event) => {
     const button = event.target.closest('button[data-open-report-path]');
@@ -701,6 +674,11 @@ function bindActions() {
     'polish',
     { section_key: 'basic_info', project_index: null },
     '已润色总结',
+  ));
+  $('configureAiBtn').addEventListener('click', () => runAiAction(
+    $('configureAiBtn'),
+    '请在设置窗口中操作…',
+    'configureAi',
   ));
   $('testAiBtn').addEventListener('click', () => runAiAction(
     $('testAiBtn'),

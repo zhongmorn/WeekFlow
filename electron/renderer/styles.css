@@ -408,56 +408,51 @@ label {
 
 .basic-form-grid {
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 24px 30px;
-  align-items: end;
+  gap: 24px;
 }
 
-.basic-form-grid > label {
-  min-width: 0;
+.ai-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 24px;
+  padding: 18px 20px;
+  border-radius: 12px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-soft);
 }
 
-.basic-form-grid > button {
-  align-self: end;
-  min-height: 46px;
-  white-space: nowrap;
+.ai-settings .button-row {
+  grid-column: 2;
+  grid-row: 1 / 3;
+}
+
+.ai-notice {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+#aiConfigStatus {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+#aiConfigStatus.configured {
+  color: #177357;
 }
 
 .ai-optional-title strong {
-  font-size: 20px;
+  font-size: 18px;
   line-height: 1.25;
   color: #123b73;
 }
 
-.basic-form-grid .name-field {
-  grid-column: 1 / span 8;
-  grid-row: 1;
-}
-
-.basic-form-grid .name-field {
-  gap: 7px;
-}
-
-.basic-form-grid .name-field input {
-  height: 46px;
-  padding: 11px 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: #fbfdff;
-}
-
-.basic-form-grid .name-field input:focus {
-  border-color: #5b8def;
-  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.14);
-}
-
-.basic-form-grid .ai-optional-title {
-  grid-column: 1 / span 4;
-  grid-row: 2;
+.ai-optional-title {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
-  padding-top: 4px;
 }
 
 .ai-optional-title span {
@@ -471,45 +466,6 @@ label {
   color: var(--accent-dark);
   font-size: 12px;
   font-weight: 800;
-}
-
-.basic-form-grid .base-url-field {
-  grid-column: 1 / span 6;
-  grid-row: 3;
-}
-
-.basic-form-grid .test-ai-action {
-  grid-column: 7 / -1;
-  grid-row: 4;
-  align-self: end;
-  min-height: 46px;
-}
-
-.basic-form-grid .key-field {
-  grid-column: 7 / -1;
-  grid-row: 3;
-}
-
-.basic-form-grid .model-field {
-  grid-column: 1 / span 6;
-  grid-row: 4;
-}
-
-.basic-form-grid .ai-inline-status {
-  grid-column: 5 / -1;
-  grid-row: 2;
-  min-height: 24px;
-  align-self: center;
-}
-
-.basic-form-grid .summary-field {
-  grid-column: 1 / -1;
-  grid-row: 5;
-  margin-top: 8px;
-}
-
-.basic-form-grid #aiBaseUrlInput {
-  min-width: 0;
 }
 
 .subsection-head,
@@ -546,16 +502,29 @@ label {
 }
 
 .summary-field {
+  display: grid;
   gap: 14px;
 }
 
 .ai-inline-status {
-  min-height: 42px;
-  display: flex;
-  align-items: center;
-  color: var(--green);
+  grid-column: 1 / -1;
+  color: var(--accent-dark);
   font-weight: 700;
   line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ai-inline-status:empty {
+  display: none;
+}
+
+.ai-inline-status.error {
+  color: #a13c3c;
+}
+
+.app-shell[inert] button:disabled {
+  background: var(--accent-soft);
+  color: var(--accent-dark);
 }
 
 .section-head p,

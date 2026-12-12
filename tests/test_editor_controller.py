@@ -25,7 +25,7 @@ def test_new_report_state_creation_uses_requested_identity(tmp_path: Path):
     assert len(controller.report.projects) == 1
     assert controller.report.projects[0].name == ""
     assert controller.report.projects[0].records == []
-    assert controller.report.ai["provider"] == "openai_compatible"
+    assert "ai" not in controller.report.to_dict()
     assert controller.is_dirty is True
 
 

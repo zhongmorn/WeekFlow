@@ -99,7 +99,7 @@ class EditorWindow(QMainWindow):
         self.projects_section.layout_changed.connect(self._sync_current_section_geometry)
         self.todos_section = TodosSection(controller, self._on_content_changed)
         self.feeling_section = FeelingSection(controller, self._on_content_changed)
-        self.ai_config_section = AIConfigSection(controller, self._on_content_changed)
+        self.ai_config_section = AIConfigSection()
         self.ai_config_section.setObjectName("AIConfigSection")
         self.ai_config_section.test_requested.connect(self._test_ai_connection)
         self.preview_section = PreviewSection(controller)
@@ -111,7 +111,7 @@ class EditorWindow(QMainWindow):
             "BasicInfoCombinedPage",
             [
                 ("基本信息", "编号、主题和一句话总结。", self.basic_info_section, 5),
-                ("AI 配置", "接口、模型和提示词。", self.ai_config_section, 4),
+                ("AI 接入（可选）", "设置只在本机生效，不会写入周报。", self.ai_config_section, 4),
             ],
             columns=True,
         )
@@ -128,7 +128,7 @@ class EditorWindow(QMainWindow):
             {
                 "key": "basic_info",
                 "label": "基本信息",
-                "hint": "维护编号、主题、一句话总结和 AI 配置。",
+                "hint": "维护编号、主题和一句话总结，也可以设置 AI。",
                 "widget": self.basic_info_page,
                 "icon": QStyle.SP_FileDialogDetailedView,
             },
@@ -301,6 +301,7 @@ class EditorWindow(QMainWindow):
 
         ai_button = QPushButton("AI 润色")
         ai_button.setObjectName("PolishCurrentPageButton")
+        ai_button.setToolTip("润色时会把周报文字发送到共享 AI 网关。")
         ai_button.setProperty("topAction", True)
         ai_button.setIcon(self.style().standardIcon(QStyle.SP_MessageBoxInformation))
 
@@ -329,7 +330,6 @@ class EditorWindow(QMainWindow):
         self.projects_section.load_from_report()
         self.todos_section.load_from_report()
         self.feeling_section.load_from_report()
-        self.ai_config_section.load_from_report()
         self.preview_section.refresh_preview()
         self.preview_panel.set_theme(self.controller.report.preview_theme)
         self._update_status()
@@ -399,13 +399,11 @@ class EditorWindow(QMainWindow):
 
     def _test_ai_connection(self) -> None:
         try:
-            message = self.ai_service.test_connection(self.controller.report)
+            self.ai_service.test_connection(self.controller.report)
         except AIConfigError as exc:
             self.ai_config_section.set_status_message(str(exc))
-            QMessageBox.warning(self, "AI 配置", str(exc))
             return
-        self.ai_config_section.set_status_message(f"连接测试成功：{message}")
-        QMessageBox.information(self, "AI 配置", f"连接测试成功：{message}")
+        self.ai_config_section.set_status_message("连接成功，可以使用 AI 润色了。")
 
     def _run_ai_for_current_section(self) -> None:
         section = self._current_section()

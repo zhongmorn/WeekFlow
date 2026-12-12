@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 26.12.12
+
+- Moved AI settings from individual reports to Windows Credential Manager. Old reports still open. Saving a report or exporting a backup strips legacy AI settings from the copy.
+- Routed AI requests through the shared gateway and preserved explicit Chat Completions and Responses URLs. Test requests contain no report content.
+- Kept edits intact on failed requests, incomplete replies and mismatched rows. Synchronized the latest edits before polishing.
+- Restricted preview scripts and external resources. Excluded personal report files from release builds.
 
 - Updated the README files and screenshots to match the current Electron app.
 - Removed the stale PySide/macOS release planning document.

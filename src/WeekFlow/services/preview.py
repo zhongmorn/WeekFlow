@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import re
 from html import escape
+from html.parser import HTMLParser
+from urllib.parse import quote
 
 from markdown import markdown
 
 from WeekFlow.models.report import ProjectItem, RecordItem, WeeklyReport
-from WeekFlow.services.ai_config import provider_display_name
 from WeekFlow.services.renderer import (
     render_feeling_lines,
     render_header_lines,
@@ -40,8 +41,6 @@ def render_section_markdown(
         return "\n".join(render_feeling_lines(report))
     if section_key == "preview":
         return render_markdown(report)
-    if section_key == "ai_config":
-        return "## AI 配置\n\n- 在这里配置火山引擎、OpenRouter、Groq、Gemini 或其他兼容模型。"
     return "\n".join(render_header_lines(report))
 
 
@@ -53,13 +52,10 @@ def build_preview_document(
 ) -> str:
     active_theme = normalize_theme_key(theme_key or report.preview_theme)
     mode = "document" if section_key == "preview" else "section"
-    if active_theme == "report":
-        body_html = _build_report_theme_markup(report, section_key, project_index)
-    else:
-        body_html = markdown(
-            _normalize_markdown_breaks(render_section_markdown(report, section_key, project_index=project_index)),
-            extensions=["tables", "fenced_code", "sane_lists", "nl2br"],
-        )
+    if active_theme != "report":
+        text = render_section_markdown(report, section_key, project_index=project_index)
+        return render_preview_html(text, mode=mode, theme_key=active_theme)
+    body_html = _build_report_theme_markup(report, section_key, project_index)
     return _wrap_preview_body(body_html, mode=mode, theme_key=active_theme)
 
 
@@ -68,7 +64,52 @@ def render_preview_html(markdown_text: str, mode: str = "section", theme_key: st
         _normalize_markdown_breaks(markdown_text),
         extensions=["tables", "fenced_code", "sane_lists", "nl2br"],
     )
-    return _wrap_preview_body(body_html, mode=mode, theme_key=theme_key)
+    preview = _StaticMarkup()
+    preview.feed(body_html)
+    preview.close()
+    return _wrap_preview_body("".join(preview.parts), mode=mode, theme_key=theme_key)
+
+
+def _local_image_source(path: str) -> str:
+    # file: also permits network shares. Only use relative report assets.
+    path = path.strip().replace("\\", "/")
+    if path.startswith("/") or ":" in path or ".." in path.split("/"):
+        return ""
+    return quote(path)
+
+
+class _StaticMarkup(HTMLParser):
+    """Keep formatting but remove navigation, including meta refresh, from Markdown HTML."""
+
+    _tags = frozenset(
+        "h1 h2 h3 h4 h5 h6 p strong b em i s del u mark ins sub sup small code pre kbd "
+        "blockquote div span ol ul li dl dt dd table caption thead tbody tfoot th tr td "
+        "figure figcaption details summary".split()
+    )
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attributes = dict(attrs)
+        if tag == "img":
+            source = _local_image_source(attributes.get("src") or "")
+            alt = escape(attributes.get("alt") or "")
+            self.parts.append(f'<img src="{source}" alt="{alt}" />' if source else alt)
+        elif tag in {"br", "hr"}:
+            self.parts.append(f"<{tag} />")
+        elif tag in self._tags:
+            style = attributes.get("style") or ""
+            align = f' style="{style}"' if re.fullmatch(r"text-align: ?(left|center|right);?", style) else ""
+            self.parts.append(f"<{tag}{align}>")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self._tags:
+            self.parts.append(f"</{tag}>")
+
+    def handle_data(self, data: str) -> None:
+        self.parts.append(escape(data, quote=False))
 
 
 def _wrap_preview_body(body_html: str, mode: str, theme_key: str) -> str:
@@ -77,10 +118,11 @@ def _wrap_preview_body(body_html: str, mode: str, theme_key: str) -> str:
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src file:; base-uri 'none'; form-action 'none'" />
     <style>{preview_css_for(active_theme)}</style>
   </head>
   <body data-theme="{active_theme}">
-    <div class="preview-shell {mode}-view" data-theme="{active_theme}">
+    <div class="preview-shell {escape(mode)}-view" data-theme="{active_theme}">
       <div class="preview-paper">
         {body_html}
       </div>
@@ -102,8 +144,6 @@ def _build_report_theme_markup(report: WeeklyReport, section_key: str, project_i
         blocks.append(_render_todos_markup(report))
     if section_key in {"feeling", "preview"}:
         blocks.append(_render_feeling_markup(report))
-    if section_key == "ai_config":
-        blocks.append(_render_ai_markup(report))
     return "\n".join(block for block in blocks if block.strip())
 
 
@@ -178,20 +218,19 @@ def _render_project_box(project: ProjectItem) -> str:
 
 def _render_project_result_block(project: ProjectItem) -> str:
     has_copy = bool(project.issue.strip())
-    has_images = any(path.strip() for path in project.result_images)
 
     copy_html = ""
     if has_copy:
         copy_html = f'<div class="project-result-copy">{_format_rich_text(project.issue.strip())}</div>'
 
     images_html = ""
-    image_items = [
+    image_items = "".join(
         _render_result_image_card(relative_path.strip(), index)
         for index, relative_path in enumerate(project.result_images, start=1)
         if relative_path.strip()
-    ]
+    )
     if image_items:
-        images_html = '<div class="result-image-grid">' + "".join(image_items) + "</div>"
+        images_html = f'<div class="result-image-grid">{image_items}</div>'
 
     if not copy_html and not images_html:
         copy_html = '<div class="project-result-copy muted">暂未填写结果内容</div>'
@@ -206,7 +245,9 @@ def _render_project_result_block(project: ProjectItem) -> str:
 
 
 def _render_result_image_card(relative_path: str, index: int) -> str:
-    source = escape(relative_path)
+    source = _local_image_source(relative_path)
+    if not source:
+        return ""
     label = escape(f"结果图 {index}")
     return f"""
 <figure class="result-image-card">
@@ -287,20 +328,6 @@ def _render_feeling_markup(report: WeeklyReport) -> str:
     return f"""
 <h2>本周感受</h2>
 <div class="feeling-card">{_format_rich_text(report.feeling.strip())}</div>
-""".strip()
-
-
-def _render_ai_markup(report: WeeklyReport) -> str:
-    config = report.ai.get("config", {})
-    api_key_status = "已填写" if config.get("api_key") else "未填写"
-    return f"""
-<h2>AI 配置</h2>
-<div class="plain-card">
-  <p><strong>Provider:</strong> {escape(provider_display_name(report.ai.get('provider'), config.get('base_url', '')))}</p>
-  <p><strong>Base URL:</strong> {escape(config.get('base_url', ''))}</p>
-  <p><strong>Model / Endpoint:</strong> {escape(config.get('model', ''))}</p>
-  <p><strong>API Key:</strong> {api_key_status}</p>
-</div>
 """.strip()
 
 

@@ -3,8 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from WeekFlow.services.ai_config import normalize_ai_payload
-
 
 def _split_legacy_timestamp(raw: str) -> tuple[str, str]:
     text = raw.strip()
@@ -105,10 +103,6 @@ class TodoItem:
         }
 
 
-def _default_ai() -> dict[str, Any]:
-    return normalize_ai_payload("openai_compatible", {})
-
-
 @dataclass(slots=True)
 class WeeklyReport:
     report_id: str = ""
@@ -129,7 +123,6 @@ class WeeklyReport:
     achievements: list[str] = field(default_factory=list)
     todos: list[TodoItem] = field(default_factory=list)
     feeling: str = ""
-    ai: dict[str, Any] = field(default_factory=_default_ai)
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "WeeklyReport":
@@ -158,10 +151,6 @@ class WeeklyReport:
             achievements=list(payload.get("achievements", [])),
             todos=[TodoItem.from_dict(item) for item in payload.get("todos", [])],
             feeling=payload.get("feeling", ""),
-            ai=normalize_ai_payload(
-                payload.get("ai", {}).get("provider"),
-                payload.get("ai", {}).get("config", {}),
-            ),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -186,8 +175,4 @@ class WeeklyReport:
             "achievements": list(self.achievements),
             "todos": [item.to_dict() for item in self.todos],
             "feeling": self.feeling,
-            "ai": normalize_ai_payload(
-                self.ai.get("provider"),
-                self.ai.get("config", {}),
-            ),
         }

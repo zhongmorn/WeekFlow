@@ -1,5 +1,9 @@
 import json
+import shutil
+import subprocess
 from pathlib import Path
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -9,8 +13,7 @@ def test_electron_package_declares_runtime_and_build_scripts():
     package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
     pyproject_text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
-    assert package["version"] == "26.07.04"
-    assert 'version = "26.07.04"' in pyproject_text
+    assert f'version = "{package["version"]}"' in pyproject_text
     assert package["main"] == "electron/main.cjs"
     assert package["scripts"]["electron:dev"] == "electron ."
     assert ".scripts/build_electron_bridge.ps1" in package["scripts"]["electron:bridge"]
@@ -24,7 +27,7 @@ def test_electron_package_declares_runtime_and_build_scripts():
     assert package["build"]["win"]["icon"] == "src/weekflow_logo.ico"
     assert package["build"]["win"]["signAndEditExecutable"] is False
     assert any(
-        resource.get("from") == "data" and resource.get("to") == "data"
+        resource.get("from") == "data" and resource.get("to") == "data" and resource["filter"] == [".keep"]
         for resource in package["build"]["extraFiles"]
     )
     assert (ROOT / "data" / ".keep").exists()
@@ -201,24 +204,24 @@ def test_electron_basic_page_integrates_info_ai_and_inline_actions():
     assert "<span>可选</span>" in basic_page
     assert 'aria-label="名称"' not in basic_page
     assert 'aria-label="标题"' in basic_page
-    assert "<span>总结</span>" in basic_page
+    assert '<label for="summaryInput">总结</label>' in basic_page
     assert "<h2>AI 配置</h2>" not in basic_page
     assert "AI 配置" not in basic_page
-    assert '<button id="testAiBtn" class="test-ai-action" type="button">测试 AI</button>' in basic_page
+    assert '<button id="configureAiBtn" type="button">设置 AI</button>' in basic_page
+    assert '<button id="testAiBtn" type="button">测试 AI</button>' in basic_page
     assert '<button id="summaryPolishBtn" type="button">AI 润色总结</button>' in basic_page
     assert 'class="basic-form-grid"' in basic_page
     assert 'class="name-field"' in basic_page
-    assert 'id="aiProviderInput"' not in basic_page
-    assert 'class="provider-field"' not in basic_page
-    assert 'class="base-url-field"' in basic_page
-    assert 'class="test-ai-action"' in basic_page
+    assert 'id="aiConfigStatus" role="status"' in basic_page
+    assert 'id="feelingAiStatus" role="status"' in html
+    assert "测试连接不会发送周报" in basic_page
+    assert "周报文字会发往共享网关" in basic_page
+    assert 'title="周报预览" sandbox' in html
     assert 'class="ai-optional-title"' in basic_page
     assert 'class="basic-info-fields"' not in basic_page
     assert 'class="basic-ai-fields"' not in basic_page
     assert 'class="basic-ai-grid"' not in basic_page
-    assert basic_page.index('id="topicInput"') < basic_page.index('id="aiBaseUrlInput"') < basic_page.index('id="summaryInput"')
-    assert "System Prompt" not in basic_page
-    assert 'id="aiPromptInput"' not in basic_page
+    assert basic_page.index('id="topicInput"') < basic_page.index('id="configureAiBtn"') < basic_page.index('id="summaryInput"')
     assert "AI 润色本周感受" not in basic_page
     assert "一句话总结" not in basic_page
     assert ">主题<" not in basic_page
@@ -226,18 +229,19 @@ def test_electron_basic_page_integrates_info_ai_and_inline_actions():
     assert '<aside class="action-rail"' not in html
     assert 'id="statusBar"' not in html
     assert "summaryPolishBtn" in app_js
-    assert "provider: 'openai_compatible'" in app_js
-    assert "aiProviderInput" not in app_js
+    for legacy_field in (
+        "aiBaseUrlInput", "aiKeyInput", "aiModelInput", "aiProviderInput",
+        "aiPromptInput", "base_url", "api_key", "system_prompt", "DEFAULT_AI",
+    ):
+        assert legacy_field not in html + app_js
+    assert "state.ai_status" in app_js
+    assert "'configureAi'" in app_js
     assert "section_key: 'basic_info'" in app_js
     assert ".basic-integrated-panel" in styles
     assert ".basic-form-grid" in styles
-    assert "grid-template-columns: repeat(12, minmax(0, 1fr))" in styles
+    assert ".ai-settings" in styles
     assert "--accent: #2563eb" in styles
-    assert ".basic-form-grid .name-field input" in styles
-    assert "border: 1px solid var(--line)" in styles
-    assert "grid-column: 1 / span 6" in styles
-    assert "grid-column: 7 / -1" in styles
-    assert "grid-row: 4" in styles
+    assert ".ai-inline-status.error" in styles
     assert ".basic-ai-grid" not in styles
     assert ".action-rail" not in styles
 
@@ -251,6 +255,82 @@ def test_electron_ai_actions_show_immediate_progress_state():
     assert "AI 正在测试连接..." in app_js
     assert "AI 正在润色总结..." in app_js
     assert "AI 正在润色本周感受..." in app_js
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required for the renderer")
+def test_ai_actions_sync_new_edits_and_unlock_after_failure():
+    # Exercise the renderer with an in-memory bridge and no live gateway.
+    script = r"""
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const fs = require('node:fs');
+const nodes = new Map();
+function get(id) {
+  if (!nodes.has(id)) nodes.set(id, {
+    id, classList: { toggle() {} }, focus() {}, querySelectorAll: () => [],
+    addEventListener(name, handler) { this[name] = handler; },
+  });
+  return nodes.get(id);
+}
+const document = {
+  getElementById: get, querySelector: get,
+  querySelectorAll: sel => sel === '.ai-inline-status' ? [get('aiInlineStatus'), get('feelingAiStatus')] : [],
+};
+let configured = false;
+let report = { topic: '', projects: [] };
+let completeSync;
+const calls = [];
+async function command(type, payload) {
+  calls.push(type);
+  if (type === 'configureAi') {
+    assert.equal(Object.keys(payload).length, 0);
+    configured = true;
+  }
+  if (type === 'replaceReport') {
+    const snapshot = structuredClone(payload.report);
+    if (snapshot.topic === 'first') await new Promise(resolve => { completeSync = resolve; });
+    report = snapshot;
+  }
+  if (type === 'polish') {
+    assert.equal(report.topic, 'latest');
+    if (payload.section_key === 'feeling') return { ok: false, error: { message: 'offline' } };
+    report.one_line_summary = 'polished';
+  }
+  const ai_status = { configured, message: configured ? 'ready' : 'unset' };
+  return { ok: true, state: { report: structuredClone(report), ai_status } };
+}
+const window = { weekflow: { command }, setTimeout, clearTimeout };
+const context = { document, window, console };
+vm.runInNewContext(fs.readFileSync('electron/renderer/app.js', 'utf8'), context);
+(async () => {
+  await new Promise(setImmediate);
+  await context.bridge('createReport');
+  await get('testAiBtn').click();
+  assert(!calls.includes('testAi'));
+  await get('configureAiBtn').click();
+  assert.equal(get('aiConfigStatus').textContent, 'ready');
+  get('topicInput').input({ target: { value: 'first' } });
+  const pending = context.flushReportChanges();
+  get('topicInput').input({ target: { value: 'latest' } });
+  completeSync();
+  await pending;
+  assert.equal(context.report().topic, 'latest');
+  const polishing = get('summaryPolishBtn').click();
+  assert(get('.app-shell').inert);
+  await get('testAiBtn').click();
+  await polishing;
+  assert.deepEqual(calls.slice(-2), ['replaceReport', 'polish']);
+  assert.equal(get('summaryInput').value, 'polished');
+  get('sectionTabs').click({ target: { closest: () => ({ dataset: { section: 'results' } }) } });
+  get('feelingInput').input({ target: { value: 'original' } });
+  await get('polishBtn').click();
+  assert.equal(get('feelingAiStatus').textContent, 'offline');
+  assert.equal(get('feelingInput').value, 'original');
+  assert(!get('.app-shell').inert);
+  assert(!get('polishBtn').disabled);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    subprocess.run(["node", "-e", script], cwd=ROOT, check=True, timeout=15)
 
 
 def test_electron_renderer_starts_from_data_file_library():

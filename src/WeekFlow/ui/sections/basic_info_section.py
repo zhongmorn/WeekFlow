@@ -19,11 +19,11 @@ class BasicInfoSection(QWidget):
         self.summary_edit = QTextEdit()
         self.report_id_edit.setPlaceholderText("例如 第08周")
         self.topic_edit.setPlaceholderText("例如 社区活动筹备与资料整理")
-        self.summary_edit.setPlaceholderText("点击“AI 润色当前页”后，会基于全文自动生成一句话总结。")
+        self.summary_edit.setPlaceholderText("写一句话总结，或点顶部的“AI 润色”根据全文生成。")
         self.summary_edit.setMinimumHeight(96)
         self.summary_edit.setMaximumHeight(112)
 
-        helper = QLabel("这里不再填写周期。编号会直接作为顶部标题显示，一句话总结支持 AI 基于全文生成。")
+        helper = QLabel("编号会显示在顶部标题中。")
         helper.setProperty("role", "muted")
         helper.setWordWrap(True)
 

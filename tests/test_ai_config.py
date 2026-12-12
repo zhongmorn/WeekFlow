@@ -1,111 +1,104 @@
+from __future__ import annotations
+
 import os
-from pathlib import Path
+import sys
+from uuid import uuid4
+
+import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLineEdit
 
-from WeekFlow.controllers.editor_controller import EditorController
-from WeekFlow.services.ai_config import (
-    DEFAULT_AI_CONFIGS,
-    normalize_ai_payload,
-    normalize_ai_provider,
-)
-from WeekFlow.ui.sections.ai_config_section import AIConfigSection
+from WeekFlow.services import ai_config, ai_settings
+from WeekFlow.services.ai_config import AIConfig, AIConfigError, ai_status, load_ai_config, save_ai_config
 
 
-def test_normalize_ai_provider_prefers_operator_url_for_plan():
-    provider, defaults = normalize_ai_provider(
-        "volcengine_ark",
-        "https://operator.las.cn-beijing.volces.com/api/v1",
-    )
-
-    assert provider == "volcengine_plan"
-    assert defaults["base_url"] == "https://operator.las.cn-beijing.volces.com/api/v1"
-    assert defaults["model"] == DEFAULT_AI_CONFIGS["volcengine_plan"]["model"]
+BASE = "https://gateway.example.test/openai_passthrough/v1"
 
 
-def test_normalize_ai_provider_prefers_ark_url_for_ark():
-    provider, defaults = normalize_ai_provider(
-        "volcengine_plan",
-        "https://ark.cn-beijing.volces.com/api/v3",
-    )
-
-    assert provider == "volcengine_ark"
-    assert defaults["base_url"] == "https://ark.cn-beijing.volces.com/api/v3"
-    assert defaults["model"] == DEFAULT_AI_CONFIGS["volcengine_ark"]["model"]
+@pytest.fixture(autouse=True)
+def isolated_config(monkeypatch):
+    monkeypatch.delenv("WEEKFLOW_GATEWAY_KEY", raising=False)
+    monkeypatch.delenv("WEEKFLOW_GATEWAY_URL", raising=False)
+    monkeypatch.setattr(ai_config, "_CREDENTIAL", f"WeekFlow/test-{uuid4().hex}")
 
 
-def test_normalize_ai_provider_maps_legacy_operator_name():
-    provider, defaults = normalize_ai_provider("volcengine_operator", "")
-
-    assert provider == "volcengine_plan"
-    assert defaults["base_url"] == DEFAULT_AI_CONFIGS["volcengine_plan"]["base_url"]
-
-
-def test_free_tier_ai_provider_presets_are_available():
-    assert DEFAULT_AI_CONFIGS["openrouter_free"]["base_url"] == "https://openrouter.ai/api/v1"
-    assert DEFAULT_AI_CONFIGS["openrouter_free"]["model"].endswith(":free")
-    assert DEFAULT_AI_CONFIGS["groq"]["base_url"] == "https://api.groq.com/openai/v1"
-    assert DEFAULT_AI_CONFIGS["groq"]["model"] == "openai/gpt-oss-20b"
-    assert DEFAULT_AI_CONFIGS["gemini"]["base_url"] == "https://generativelanguage.googleapis.com/v1beta/openai"
-    assert DEFAULT_AI_CONFIGS["gemini"]["model"] == "gemini-3.5-flash"
+@pytest.mark.parametrize("suffix", ["", "/chat/completions", "/responses"])
+def test_gateway_paths_are_explicit(suffix):
+    config = AIConfig(f"  {BASE}{suffix}/  ", " mock-virtual-key ")
+    assert config.endpoint == BASE + (suffix or "/chat/completions")
+    assert config.api_key == "mock-virtual-key"
+    assert config.api_key not in repr(config)
 
 
-def test_normalize_ai_provider_detects_public_free_tier_urls():
-    assert normalize_ai_provider("openai_compatible", "https://openrouter.ai/api/v1")[0] == "openrouter_free"
-    assert normalize_ai_provider("openai_compatible", "https://api.groq.com/openai/v1")[0] == "groq"
-    assert (
-        normalize_ai_provider("openai_compatible", "https://generativelanguage.googleapis.com/v1beta/openai")[0]
-        == "gemini"
-    )
+@pytest.mark.parametrize("url", [
+    "", "https://provider.example/v1", "https://example.test/console",
+    "http://example.test/openai_passthrough/v1",
+    "https://{host}/openai_passthrough/v1",
+    "https://user@example.test/openai_passthrough/v1",
+    "https://example.test:70000/openai_passthrough/v1",
+    "https://example.test:0/openai_passthrough/v1",
+    "https://[bad-host/openai_passthrough/v1",
+    "file:///openai_passthrough/v1",
+    BASE + "/images/generations", BASE + "/../models", BASE + "/responses/chat/completions",
+    BASE + "?key=private", BASE + "#fragment", BASE + "\n/test",
+])
+def test_rejects_non_gateway_addresses_and_arbitrary_operations(url):
+    with pytest.raises(AIConfigError) as exc:
+        AIConfig(url, "mock-key")
+    assert "private" not in str(exc.value)
 
 
-def test_normalize_ai_payload_strips_pasted_chat_suffix_and_keeps_operator_url():
-    payload = normalize_ai_payload(
-        "openai_compatible",
-        {"base_url": " https://operator.las.cn-beijing.volces.com/api/v1/chat/completions "},
-    )
-
-    assert payload["provider"] == "volcengine_plan"
-    assert payload["config"]["base_url"] == "https://operator.las.cn-beijing.volces.com/api/v1"
+@pytest.mark.parametrize("key", ["", "  ", "value\nHeader: xx", "Bearer fake", "a" * 513])
+def test_invalid_key_is_rejected(key):
+    with pytest.raises(AIConfigError):
+        AIConfig(BASE, key)
 
 
-def test_normalize_ai_payload_keeps_custom_pasted_url_and_existing_model():
-    payload = normalize_ai_payload(
-        "openai_compatible",
-        {
-            "base_url": "https://example.test/v1/chat/completions",
-            "model": "custom-model",
-            "api_key": "key",
-        },
-    )
+def test_environment_is_an_independent_pair_and_never_exported(monkeypatch):
+    def fail():
+        pytest.fail("Do not read a saved key with an environment URL")
 
-    assert payload["provider"] == "openai_compatible"
-    assert payload["config"]["base_url"] == "https://example.test/v1"
-    assert payload["config"]["model"] == "custom-model"
-    assert payload["config"]["api_key"] == "key"
+    monkeypatch.setattr(ai_config, "_credential_store", fail)
+    monkeypatch.setenv("WEEKFLOW_GATEWAY_URL", BASE)
+    assert not ai_status()["configured"]
+    with pytest.raises(AIConfigError):
+        load_ai_config()
+    monkeypatch.setenv("WEEKFLOW_GATEWAY_KEY", "private-fixture")
+    assert load_ai_config() == AIConfig(BASE, "private-fixture")
+    status = ai_status()
+    assert status["configured"]
+    assert "private-fixture" not in repr(status) and BASE not in repr(status)
+    with pytest.raises(AIConfigError):
+        save_ai_config(None)
 
 
-def test_ai_config_section_syncs_provider_from_pasted_url_without_erasing_fields(tmp_path: Path):
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows credentials")
+def test_windows_user_store_round_trip():
+    pytest.importorskip("win32cred")
+    config = AIConfig(BASE, "test-only-value")
+    assert not ai_status()["configured"]
+    try:
+        save_ai_config(config)
+        assert load_ai_config() == config
+        assert ai_status()["configured"]
+    finally:
+        save_ai_config(None)
+    assert not ai_status()["configured"]
+
+
+def test_editing_gateway_clears_key_and_saving_uses_new_pair(monkeypatch):
+    monkeypatch.setattr(ai_settings, "load_ai_config", lambda: AIConfig(BASE, "old-fixture"))
+    saved = []
+    monkeypatch.setattr(ai_settings, "save_ai_config", saved.append)
     app = QApplication.instance() or QApplication([])
-    controller = EditorController(default_directory=tmp_path)
-    controller.create_new_report(report_id="2611")
-    section = AIConfigSection(controller, lambda: None)
-    section.load_from_report()
-
-    section.provider_combo.setCurrentIndex(section.provider_combo.findData("openai_compatible"))
-    section.api_key_edit.setText("keep-key")
-    section.model_edit.setText("custom-model")
-    section.system_prompt_edit.setPlainText("keep prompt")
-    section.base_url_edit.setText(" https://ark.cn-beijing.volces.com/api/v3/responses ")
-    app.processEvents()
-
-    assert section.current_provider() == "volcengine_ark"
-    assert section.base_url_edit.text() == "https://ark.cn-beijing.volces.com/api/v3"
-    assert controller.report.ai["provider"] == "volcengine_ark"
-    assert controller.report.ai["config"]["api_key"] == "keep-key"
-    assert controller.report.ai["config"]["model"] == "custom-model"
-    assert controller.report.ai["config"]["system_prompt"] == "keep prompt"
-
-    section.close()
+    dialog = ai_settings.GatewayDialog()
+    assert dialog.key.echoMode() == QLineEdit.EchoMode.Password
+    assert dialog.key.text() == "old-fixture"
+    dialog.url.setText(BASE + "/responses")
+    assert dialog.key.text() == ""
+    dialog.key.setText("new-fixture")
+    dialog._save()
+    assert saved == [AIConfig(BASE + "/responses", "new-fixture")]
+    dialog.close()

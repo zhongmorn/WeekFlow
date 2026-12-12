@@ -184,6 +184,72 @@ def test_electron_bridge_returns_structured_error_for_unknown_command(tmp_path: 
     assert "Unsupported bridge command" in result["error"]["message"]
 
 
+def test_old_credentials_never_enter_renderer_or_backups(tmp_path, monkeypatch):
+    monkeypatch.setenv("WEEKFLOW_GATEWAY_URL", "https://machine.example.test/openai_passthrough/v1")
+    monkeypatch.setenv("WEEKFLOW_GATEWAY_KEY", "machine-secret")
+    session = ElectronBridgeSession(tmp_path)
+    path = tmp_path / "data" / "old.json"
+    original = {
+        "report_id": "01", "topic": "旧周报", "extra": "保留其他字段",
+        "ai": {"config": {"base_url": "https://untrusted.test", "api_key": "legacy-secret"}},
+    }
+    path.write_text(json.dumps(original), encoding="utf-8")
+    opened = session.handle({"type": "openReport", "payload": {"path": str(path)}})
+    assert opened["ok"] and opened["state"]["ai_status"]["configured"]
+    assert "ai" not in opened["state"]["report"]
+    for private in ("machine-secret", "machine.example.test", "legacy-secret", "untrusted.test"):
+        assert private not in repr(opened)
+    destination = tmp_path / "backup.zip"
+    result = session.handle({"type": "exportDataBackup", "payload": {"path": str(destination)}})
+    assert result["ok"]
+    with zipfile.ZipFile(destination) as archive:
+        assert json.loads(archive.read("data/old.json")) == {k: v for k, v in original.items() if k != "ai"}
+    assert json.loads(path.read_text(encoding="utf-8")) == original
+    saved = session.handle({"type": "saveCurrent"})
+    assert saved["ok"]
+    assert "ai" not in json.loads(Path(saved["state"]["current_json_path"]).read_text(encoding="utf-8"))
+
+
+def test_unreadable_report_does_not_replace_previous_backup(tmp_path):
+    session = ElectronBridgeSession(tmp_path)
+    (tmp_path / "data" / "broken.json").write_bytes(b'{"ai":{"config":{"api_key":"legacy-secret"')
+    destination = tmp_path / "backup.zip"
+    destination.write_bytes(b"previous")
+    result = session.handle({"type": "exportDataBackup", "payload": {"path": str(destination)}})
+    assert not result["ok"]
+    assert "broken.json" in result["error"]["message"] and "legacy-secret" not in repr(result)
+    assert destination.read_bytes() == b"previous"
+
+
+def test_only_native_settings_can_change_config(tmp_path, monkeypatch):
+    monkeypatch.setattr("WeekFlow.electron_bridge.ai_status", lambda: {"configured": False, "message": "未设置"})
+    session = ElectronBridgeSession(tmp_path)
+    initial = session.handle({"type": "createReport", "payload": {"report_id": "01"}})["state"]
+    assert not initial["ai_status"]["configured"]
+
+    def configure():
+        monkeypatch.setattr("WeekFlow.electron_bridge.ai_status", lambda: {"configured": True, "message": "已设置"})
+
+    monkeypatch.setattr("WeekFlow.electron_bridge.configure_ai", configure)
+    result = session.handle({"type": "configureAi", "payload": {"api_key": "ignored"}})
+    assert result["state"]["ai_status"]["configured"]
+    assert "ignored" not in repr(result)
+    assert initial["report"] == result["state"]["report"]
+    assert initial["is_dirty"] == result["state"]["is_dirty"]
+
+
+def test_unexpected_ai_failure_does_not_leak_exception_details(tmp_path, monkeypatch):
+    session = ElectronBridgeSession(tmp_path)
+
+    def fail():
+        raise RuntimeError("private-sentinel")
+
+    monkeypatch.setattr("WeekFlow.electron_bridge.configure_ai", fail)
+    result = session.handle({"type": "configureAi"})
+    assert not result["ok"] and "private-sentinel" not in repr(result)
+    assert "traceback" not in result["error"]
+
+
 def test_electron_bridge_saves_opened_report_into_app_data_directory(tmp_path: Path):
     app_directory = tmp_path / "app"
     external_directory = tmp_path / "external"

@@ -1,6 +1,6 @@
 {
   "name": "weekflow-electron",
-  "version": "26.07.04",
+  "version": "26.12.12",
   "description": "WeekFlow Electron desktop editor",
   "private": true,
   "main": "electron/main.cjs",
@@ -31,7 +31,7 @@
         "from": "data",
         "to": "data",
         "filter": [
-          "**/*"
+          ".keep"
         ]
       }
     ],

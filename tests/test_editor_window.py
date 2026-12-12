@@ -8,6 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
+    QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
@@ -19,7 +20,9 @@ from PySide6.QtWidgets import (
 
 from WeekFlow.controllers.editor_controller import EditorController
 from WeekFlow.main import AppCoordinator, default_report_directory
+from WeekFlow.services.ai_config import AIConfigError
 from WeekFlow.ui.editor_window import EditorWindow
+from WeekFlow.ui.sections import ai_config_section
 from WeekFlow.ui.theme import APP_STYLESHEET
 from WeekFlow.ui.widgets.report_preview_panel import ReportPreviewPanel
 
@@ -163,6 +166,57 @@ def test_editor_window_combines_ai_with_basic_and_feeling_with_results(tmp_path:
     assert window.ai_config_section.parent() is not window.stack
     assert window.feeling_section.parent() is not window.stack
 
+    window.close()
+
+
+def test_native_ai_settings_and_connection_test_do_not_modify_report(tmp_path: Path, monkeypatch):
+    status = {"configured": False, "message": "未设置"}
+    monkeypatch.setattr(ai_config_section, "ai_status", lambda: status)
+    monkeypatch.setattr(
+        ai_config_section, "configure_ai", lambda: status.update(configured=True, message="已设置")
+    )
+    window = _build_window(tmp_path)
+    window.controller.save_current()
+    original = window.controller.report.to_dict()
+    section = window.ai_config_section
+    assert not section.findChildren(QLineEdit)
+    assert section.status_label.text() == "未设置"
+    assert not section.test_button.isEnabled()
+
+    section.configure_button.click()
+    assert section.status_label.text() == "已设置"
+    assert section.test_button.isEnabled()
+
+    monkeypatch.setattr(window.ai_service, "test_connection", lambda report: "untrusted response")
+    section.test_button.click()
+    assert "连接成功" in section.status_label.text()
+    assert "untrusted response" not in section.status_label.text()
+
+    monkeypatch.setattr(
+        ai_config_section, "configure_ai", lambda: status.update(configured=False, message="已清除")
+    )
+    section.configure_button.click()
+    assert section.status_label.text() == "已清除"
+    assert not section.test_button.isEnabled()
+    assert window.controller.report.to_dict() == original
+    assert not window.controller.is_dirty
+    window.close()
+
+
+def test_ai_setup_and_test_errors_are_shown_inline(tmp_path: Path, monkeypatch):
+    def fail(*args):
+        raise AIConfigError("无法连接到共享网关")
+
+    monkeypatch.setattr(ai_config_section, "ai_status", lambda: {"configured": True, "message": "已设置"})
+    monkeypatch.setattr(ai_config_section, "configure_ai", fail)
+    window = _build_window(tmp_path)
+    section = window.ai_config_section
+    section.configure_button.click()
+    assert section.status_label.text() == "无法连接到共享网关"
+    section.set_status_message("")
+    monkeypatch.setattr(window.ai_service, "test_connection", fail)
+    section.test_button.click()
+    assert section.status_label.text() == "无法连接到共享网关"
     window.close()
 
 

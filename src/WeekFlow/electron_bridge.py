@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import json
 import sys
-import traceback
 import zipfile
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 from WeekFlow.controllers.editor_controller import EditorController
 from WeekFlow.models.report import WeeklyReport
 from WeekFlow.services.ai import AIConfigError, AIService
+from WeekFlow.services.ai_config import ai_status
+from WeekFlow.services.ai_settings import configure_ai
 from WeekFlow.services.preview import build_preview_document
 from WeekFlow.services.renderer import render_title
 from WeekFlow.services.versioning import base_pair_paths, next_version_stem
@@ -25,8 +27,10 @@ class ElectronBridgeSession:
         self._ensure_data_tree()
         self.controller = EditorController(default_directory=self.default_directory)
         self.ai_service = ai_service or AIService()
+        self._ai_status = ai_status()
 
     def handle(self, message: dict[str, Any]) -> dict[str, Any]:
+        command = ""
         try:
             command = str(message.get("type", ""))
             payload = message.get("payload", {})
@@ -34,12 +38,13 @@ class ElectronBridgeSession:
                 raise ValueError("Bridge payload must be an object")
             return {"ok": True, "state": self._dispatch(command, payload)}
         except Exception as exc:
+            if command in {"configureAi", "testAi", "polish"} and not isinstance(exc, AIConfigError):
+                return {"ok": False, "error": {"message": "AI 操作失败，请检查本机设置后重试。", "type": "AIError"}}
             return {
                 "ok": False,
                 "error": {
                     "message": str(exc),
                     "type": exc.__class__.__name__,
-                    "traceback": traceback.format_exc(),
                 },
             }
 
@@ -106,6 +111,11 @@ class ElectronBridgeSession:
             self.controller.mark_dirty()
             return self._state()
 
+        if command == "configureAi":
+            configure_ai()
+            self._ai_status = ai_status()
+            return self._state()
+
         if command == "testAi":
             message = self.ai_service.test_connection(self.controller.report)
             state = self._state()
@@ -132,6 +142,7 @@ class ElectronBridgeSession:
         markdown = self.controller.render_markdown()
         return {
             "report": report.to_dict(),
+            "ai_status": self._ai_status,
             "title": render_title(report.report_id),
             "markdown": markdown,
             "preview_html": build_preview_document(
@@ -199,12 +210,30 @@ class ElectronBridgeSession:
 
         data_dir = self.default_directory / "data"
         backup_resolved = backup_path.resolve()
-        with zipfile.ZipFile(backup_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            archive.write(data_dir, "data/")
-            for path in sorted(data_dir.rglob("*")):
-                if path.resolve() == backup_resolved:
-                    continue
-                archive.write(path, path.relative_to(self.default_directory).as_posix())
+        with NamedTemporaryFile(dir=backup_path.parent, delete=False) as tmp:
+            temporary = Path(tmp.name)
+        try:
+            with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.write(data_dir, "data/")
+                for path in sorted(data_dir.rglob("*")):
+                    if path.resolve() in {backup_resolved, temporary}:
+                        continue
+                    name = path.relative_to(self.default_directory).as_posix()
+                    if path.is_file() and path.suffix.lower() == ".json":
+                        # Old reports may still contain provider keys. Sanitize the
+                        # copy only, preserving fields unknown to this version.
+                        try:
+                            data = json.loads(path.read_bytes())
+                        except (ValueError, RecursionError):
+                            raise ValueError(f"备份未完成，无法检查旧 AI 配置。请检查 {name}。") from None
+                        if isinstance(data, dict) and "ai" in data:
+                            del data["ai"]
+                            archive.writestr(name, json.dumps(data, ensure_ascii=False, indent=2))
+                            continue
+                    archive.write(path, name)
+            temporary.replace(backup_path)
+        finally:
+            temporary.unlink(missing_ok=True)
         return backup_path
 
 
